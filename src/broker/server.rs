@@ -915,7 +915,10 @@ fn run_grant(shared: &Arc<Shared>, mut s: UnixStream, payload: &[u8], stdin: boo
                 .vault
                 .read_entry(&b.handle)
                 .map_err(|_| Error::Internal(143))?;
-            if b.file {
+            if b.file && g.custody.contains(&b.handle) {
+                // second line of defence for the grant check (ADR 0022): a custody value never goes into a file
+                return Err(Error::Policy(PolicyMsg::CustodyFile(b.handle.clone())));
+            } else if b.file {
                 file_secrets.push((b.var.clone(), v));
             } else if g.custody.contains(&b.handle) {
                 // ADR 0022: the child gets a dummy; the value stays in the broker's proxy. Decided by the grant, never
