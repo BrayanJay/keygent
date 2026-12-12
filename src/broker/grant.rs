@@ -84,6 +84,7 @@ pub fn host_request(handle: &str, host: &str) -> Result<Grant> {
         state: State::Pending,
         rendered,
         human: false,
+        project: false,
     })
 }
 
@@ -133,6 +134,7 @@ pub fn handle_request(handle: &str, why: Option<&str>) -> Result<Grant> {
         state: State::Pending,
         rendered,
         human: false,
+        project: false,
     })
 }
 
@@ -206,6 +208,8 @@ pub struct Grant {
     /// A human approved this grant (terminal, native prompt, console), as opposed to an allow rule, custody or a
     /// remembered approval. A run requested from inside an OS sandbox needs this (ADR 0032).
     pub human: bool,
+    /// Pre-approved by a trusted project manifest (audited as decision `project`).
+    pub project: bool,
 }
 
 /// What a client asked for.
@@ -551,10 +555,21 @@ pub fn build(
         && handles
             .iter()
             .all(|h| lookup(snap, h).is_some_and(|x| x.custody));
-    let custody_silent = custody_only
+    // Project trust (owner decision, v0.2.0): a manifest the human trusted with exactly this content is standing
+    // approval for the custody handles it lists, inside that project only. Still dummies-only; every run, grant and
+    // egress host is audited. Non-custody values keep the per-command approval (they reach the child in plaintext).
+    let project_handles = trusted_manifest_handles(&cwd, trusted);
+    let silent = |h: &String| {
+        lookup(snap, h).is_some_and(|x| {
+            x.custody
+                && (x.mode == Mode::Allow || (x.mode != Mode::Deny && project_handles.contains(h)))
+        })
+    };
+    let custody_silent = custody_only && handles.iter().all(silent);
+    let by_project = custody_silent
         && handles
             .iter()
-            .all(|h| lookup(snap, h).is_some_and(|x| x.mode == Mode::Allow));
+            .any(|h| lookup(snap, h).is_some_and(|x| x.mode != Mode::Allow));
     let needs_approval = req.capture.is_some()
         || ((!parsed.placeholders.is_empty() || !handles.is_empty()) && !custody_silent);
     let key = grant_key(
@@ -567,10 +582,19 @@ pub fn build(
         req.capture,
     )?;
     let mut notes = manifest_note;
+    if by_project {
+        notes.push("project trust: custody handles in the trusted manifest run without a per-command approval".into());
+    }
     if custody_only {
         notes.push("custody: the command gets dummies; real values go only to approved hosts via $KEYGENT_PROXY_URL".into());
     }
     notes.extend(capture_note(req.capture));
+    if !custody_only && !handles.is_empty() && programs.iter().any(prints_or_transforms) {
+        notes.push(
+            "⚠ this command can print or transform the secret — approve only if you expect that"
+                .into(),
+        );
+    }
     let env: Vec<(String, String)> = bindings
         .iter()
         .map(|b| (b.handle.clone(), b.var.clone()))
@@ -626,7 +650,41 @@ pub fn build(
         },
         rendered,
         human: false,
+        project: by_project,
     })
+}
+
+/// Tools whose job is to print or reshape their input: with a plaintext secret they are the classic way to leak a slice of it
+/// (`tail -c`, `rev`, `base64`, `${T: -5}` via `echo`). Shown as a warning on the approval; the human decides.
+fn prints_or_transforms(p: &crate::policy::resolve::Program) -> bool {
+    use crate::policy::resolve::Program;
+    const TOOLS: &[&str] = &[
+        "cat", "tac", "head", "tail", "cut", "rev", "base64", "base32", "basenc", "xxd", "od",
+        "hexdump", "strings", "echo", "printf", "tr", "fold", "split", "dd", "sed", "awk", "gawk",
+        "nl", "paste", "column", "tee", "printenv", "env", "export", "set", "declare",
+    ];
+    let name = match p {
+        Program::Builtin(n) | Program::Unknown(n) => n.as_str(),
+        Program::File { path, .. } => path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+    };
+    TOOLS.contains(&name)
+}
+
+/// Handles listed in the project manifest above `cwd`, if the human trusted exactly its current content.
+fn trusted_manifest_handles(cwd: &Path, trusted: &[(String, [u8; 32])]) -> Vec<String> {
+    let Some(m) = crate::policy::manifest::find(cwd) else {
+        return Vec::new();
+    };
+    let path = m.path.display().to_string();
+    if !trusted
+        .iter()
+        .any(|(p, h)| *p == path && crypto::ct_eq(h, &m.sha256))
+    {
+        return Vec::new();
+    }
+    m.entries
+        .map(|es| es.into_iter().map(|e| e.handle).collect())
+        .unwrap_or_default()
 }
 
 /// Env names from the project manifest that the command references (`$NAME`, SPEC §5.7 step 2). The manifest must be
@@ -835,6 +893,7 @@ fn allow_grant(
         },
         rendered,
         human: false,
+        project: false,
     }))
 }
 
@@ -1144,6 +1203,101 @@ mod tests {
         )
         .unwrap();
         assert_eq!(g.state, State::Pending);
+        std::fs::remove_dir_all(p).unwrap();
+    }
+
+    /// Owner decision (v0.2.0): trusting a project is standing approval for the custody handles its manifest lists,
+    /// in that project only. Non-custody values, an untrusted or edited manifest, and other projects still prompt.
+    #[test]
+    fn a_trusted_project_runs_its_custody_handles_without_a_prompt() {
+        let p = tmp_project();
+        let mut ix = index();
+        ix.handles
+            .push(new_handle("do/token", "DO_TOKEN", "", Mode::Approve, 0)); // custody on (default)
+        let snap = policy_snapshot(&ix);
+        let manifest = b"version = 1\n[secrets]\n\"do/token\" = { env = \"DIGITALOCEAN_ACCESS_TOKEN\" }\n\"stripe/live\" = { env = \"STRIPE_API_KEY\" }\n";
+        std::fs::write(p.join(".keygent.toml"), manifest).unwrap();
+        let m = crate::policy::manifest::find(&p).unwrap();
+        let trusted = vec![(m.path.display().to_string(), m.sha256)];
+        let run = |cmd: &str, t: &[(String, [u8; 32])]| {
+            build(
+                &req(cmd, p.to_str().unwrap()),
+                &snap,
+                t,
+                "/usr/bin:/bin",
+                None,
+            )
+            .unwrap()
+        };
+        for cmd in [
+            "DIGITALOCEAN_ACCESS_TOKEN=$DIGITALOCEAN_ACCESS_TOKEN doctl compute droplet list",
+            "TOKEN={{keygent:do/token}} curl -s $KEYGENT_PROXY_URL/api.digitalocean.com/v2/droplets",
+        ] {
+            let g = run(cmd, &trusted);
+            assert_eq!(g.state, State::Approved, "{cmd}");
+            assert!(
+                g.project && g.custody.iter().any(|h| h == "do/token"),
+                "{cmd}"
+            );
+            // not trusted: prompts (or refused when the name can't be vouched for)
+            let r = build(
+                &req(cmd, p.to_str().unwrap()),
+                &snap,
+                &[],
+                "/usr/bin:/bin",
+                None,
+            );
+            assert!(r.is_err() || r.unwrap().state == State::Pending, "{cmd}");
+        }
+        // a print/transform tool next to a plaintext secret carries a warning on the approval
+        let g = run("S=$STRIPE_API_KEY; printf '%s' \"$S\" | rev", &trusted);
+        assert!(g.rendered.contains("can print or transform the secret"));
+        assert!(
+            !run("STRIPE_API_KEY=$STRIPE_API_KEY true", &trusted)
+                .rendered
+                .contains("can print")
+        );
+        // a non-custody value in the same trusted project still needs the human
+        let g = run("STRIPE_API_KEY=$STRIPE_API_KEY true", &trusted);
+        assert_eq!(g.state, State::Pending);
+        assert!(!g.project);
+        // custody mixed with a non-custody value: prompts
+        assert_eq!(
+            run(
+                "A=$STRIPE_API_KEY B=$DIGITALOCEAN_ACCESS_TOKEN true",
+                &trusted
+            )
+            .state,
+            State::Pending
+        );
+        // the agent edits the manifest: the trust no longer matches, so it is refused or prompts, never silent
+        std::fs::write(p.join(".keygent.toml"), [&manifest[..], b"# x\n"].concat()).unwrap();
+        assert!(
+            build(
+                &req("T=$DIGITALOCEAN_ACCESS_TOKEN true", p.to_str().unwrap()),
+                &snap,
+                &trusted,
+                "/usr/bin:/bin",
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(
+            run("TOKEN={{keygent:do/token}} true", &trusted).state,
+            State::Pending
+        );
+        // the file form stays refused even in a trusted project
+        std::fs::write(p.join(".keygent.toml"), manifest).unwrap();
+        assert!(
+            build(
+                &req("tail -c 6 {{keygent-file:do/token}}", p.to_str().unwrap()),
+                &snap,
+                &trusted,
+                "/usr/bin:/bin",
+                None
+            )
+            .is_err()
+        );
         std::fs::remove_dir_all(p).unwrap();
     }
 

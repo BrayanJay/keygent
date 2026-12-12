@@ -192,3 +192,21 @@ for a provider.
 - **Verified:** `broker::grant::tests::custody_handles_are_never_bound_as_files` covers a file binding alone, with a
   non-custody secret, and with the same handle also used as an env placeholder. Without the fix, the first case builds an
   approved grant.
+
+## v0.2.0: modes, project trust, fragment redaction (2026-12-12)
+
+- **Modes are honored (owner decision).** Before v0.2.0 every custody-only command ran with no prompt whatever the mode. Now only
+  `allow` is silent, `approve` asks per command, `deny` refuses. `keygent add` and the console default new custody secrets to
+  `allow`; existing secrets keep their mode.
+- **Project trust is standing approval (owner decision).** A `.keygent.toml` the human trusted with exactly its current content
+  makes the custody handles it lists silent for commands in that project. The grant is audited with decision `project`, then
+  `run start`, `run end` (exit code) and one `egress` record per host with the request count. Custody still gives the command only
+  dummies, so a silent command can reach approved hosts but can't read the value (T2). An edited manifest no longer matches and falls
+  back to a prompt or a refusal. Non-custody values are never silent through project trust: they reach the child in plaintext.
+- **Fragment redaction (T2 defence in depth).** The v0.1.0 transcript printed the last 5 characters of a token (`tail -c 6`,
+  `${T: -5} | rev`). That path is closed by the v0.1.1 fix above, but output now also passes a second stage that redacts any run
+  covered by 8-byte windows of a value, forwards or reversed (`src/redact/fragment.rs`). Shorter slices and other transforms can't
+  be told apart from normal output (THREATS gap 0). The gate for those is that unapproved commands only ever hold dummies.
+- **Verified:** `broker::grant::tests::a_trusted_project_runs_its_custody_handles_without_a_prompt`,
+  `custody_handles_are_never_bound_as_files` (with the exact v0.1.0 attack commands), `redact::fragment::tests::*`; redactor
+  throughput 313 MB/s release (budget 200).

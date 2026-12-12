@@ -110,6 +110,9 @@ All items below are tagged **`known-gap`** in the leak suite: the test asserts t
    - **Config steering:** any tool (allowed or approved) reads agent-editable config (`~/.curlrc`, `.npmrc`, `~/.aws/config`,
      kubeconfig, `.git/config`, proxy dotfiles). Mitigated by "config changed since last approval" warnings for known files, and by `home = "scratch"`.
    - **Device pepper** on Linux/Windows is readable by any same-user process, so it protects only against off-box copies.
+   - **Transformed output of an approved non-custody run:** slices of 8+ bytes and reversals are redacted (fragment stage); shorter
+     slices, encodings of a slice or arithmetic on a value can't be told apart from normal output. The gate is the human's approval of
+     exactly what runs; custody commands only ever hold dummies, so project trust is offered for custody handles only (SPEC §17 row 200).
    - `Redact` inherently confirms a candidate value. The defense is the 80-bit strength floor plus rate limits.
    - Old `backup` files stay decryptable with the old factors after `passwd`/`rekey`.
    - **Agent sandbox (ADR 0032):** the broker spawns outside it, so runs from a sandboxed peer need a human approval; `http_request`/`db_query`
@@ -134,5 +137,5 @@ All items below are tagged **`known-gap`** in the leak suite: the test asserts t
    `O_EXLOCK` / immutable-flag check. Windows: same pattern, revisit with the Windows platform layer.
 6. **Swap exposure** of non-secret-arena broker heap on macOS and Windows (encrypted swap recommended).
 7. **macOS containment** is best effort. The env-tag sweep alone misses Apple-binary survivors on macOS 26; session-id sweep proposed in [ADR 0009](adr/0009-macos-session-sweep.md).
-8. **Approved commands** can leak through transformations or exit codes (T2, by design the human's call). The approval prompt shows the exact command.
+8. **Approved commands** can leak through transformations or exit codes (T2, by design the human's call). The approval prompt shows the exact command, with a warning when it pipes a secret through a print/transform tool. Since v0.2.0, slices of 8+ bytes and reversals are redacted, also split across stdout and stderr (leak suite: `reversed`, `split across stdout and stderr` now enforced). Shorter slices, encodings of a slice and arithmetic remain possible.
    The leak suite asserts two forms: the value reversed, and halves written to stdout and stderr (`tests/leak.rs`, `known-gap`).

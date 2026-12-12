@@ -406,7 +406,9 @@ fn grant_create(shared: &Shared, s: &mut UnixStream, payload: &[u8]) {
         Err(e) => return send_error(s, &e),
     };
     let r = with_state(shared, |st| {
-        let decision = if g.state == GState::Approved {
+        let decision = if g.state == GState::Approved && g.project {
+            "project"
+        } else if g.state == GState::Approved {
             "auto"
         } else {
             "pending"
@@ -854,6 +856,10 @@ pub fn store_capture(shared: &Shared, h: &str, value: &crate::crypto::Secret) ->
                 vault::now(),
             );
             r.origin = index::Origin::Capture;
+            // like `add`: a custody token only ever reaches commands as a dummy, so it starts prompt-free (v0.2.0)
+            if r.custody && r.mode == Mode::Approve {
+                r.mode = Mode::Allow;
+            }
             v.index.handles.push(r);
             v.put_entry(h, 1, value)?;
             Ok(vault::Prev::Keep)

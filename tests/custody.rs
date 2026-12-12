@@ -120,7 +120,7 @@ fn custody_sends_the_value_only_to_the_approved_host() {
     let (_, out, _) = run(&root, &["unseal"], &[PASS]);
     assert!(out.is_empty());
     let (_, out, _) = run(&root, &["ls"], &[]);
-    assert_eq!(out, "do/token  $DO_TOKEN  approve  custody → localhost\n");
+    assert_eq!(out, "do/token  $DO_TOKEN  allow  custody → localhost\n");
     // test-profile only: the proxy dials this local server for any host, trusting only its CA
     std::fs::write(root.0.join("state/test-upstream"), port.to_string()).unwrap();
     std::fs::copy(
@@ -238,7 +238,7 @@ fn mixed_commands_need_approval_and_keep_dummies() {
     let (_, out, _) = run(&root, &["ls"], &[]);
     assert!(
         out.contains("cr/val  $CR_VAL  approve\n")
-            && out.contains("do/token  $DO_TOKEN  approve  custody"),
+            && out.contains("do/token  $DO_TOKEN  allow  custody"),
         "{out}"
     );
     let proj = root.0.join("proj");
@@ -260,7 +260,11 @@ fn mixed_commands_need_approval_and_keep_dummies() {
         "the approved plain secret is real (and redacted): {out}"
     );
 
-    let (code, _, err) = run(&root, &["edit", "cr/val", "--custody", "on"], &[PASS, "y"]);
+    let (code, _, err) = run(
+        &root,
+        &["edit", "cr/val", "--custody", "on", "--mode", "allow"],
+        &[PASS, "y"],
+    );
     assert_eq!(code, 0, "{err}");
     let s = run_in(&root, &proj, &["run", "--", "V={{keygent:cr/val}} true"]);
     let (code, _, err) = s.finish();
@@ -319,7 +323,7 @@ fn first_use_of_a_new_host_asks_the_human() {
     let (_, out, _) = run(&root, &["ls"], &[]);
     assert_eq!(
         out,
-        "do/token  $DO_TOKEN  approve  custody → api.example.test\n"
+        "do/token  $DO_TOKEN  allow  custody → api.example.test\n"
     );
     // 3. the retry goes through with the real value; the approval is audited
     let (code, out, err) = go();
@@ -623,5 +627,90 @@ fn broker_side_http_request_uses_the_value_only_for_approved_hosts() {
         audit.contains("\"event\":\"egress\"") && audit.contains("\"decision\":\"forwarded\""),
         "{audit}"
     );
+    assert_no_plaintext(&root, &c);
+}
+
+/// v0.2.0 leak sweep (owner request): in a project the human trusted, custody commands run with no prompt, and none of
+/// the tricks an agent used against v0.1.0 (nor variants) gets any form of the value. Every use is audited.
+#[test]
+fn trusted_project_runs_silently_and_no_trick_reveals_the_value() {
+    let root = Root::new();
+    init(&root);
+    let c = canary();
+    assert_eq!(add(&root, "do/token", &c).0, 0);
+    // `approve` mode: silent only through the project trust below
+    let (code, _, err) = run(
+        &root,
+        &["edit", "do/token", "--mode", "approve"],
+        &[PASS, "y"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(unseal(&root, &[]).0, 0);
+    let proj = root.0.join("proj");
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    std::fs::write(
+        proj.join(".keygent.toml"),
+        "version = 1\n[secrets]\n\"do/token\" = { env = \"DIGITALOCEAN_ACCESS_TOKEN\" }\n",
+    )
+    .unwrap();
+    let mut x = common::cmd(&root, &["trust"]);
+    x.current_dir(&proj);
+    let mut s = Session::start_cmd(x);
+    s.send(PASS);
+    let (code, _, err) = s.finish();
+    assert_eq!(code, 0, "{err}");
+
+    let random = c.strip_prefix("KEYGENT_CANARY_").unwrap().to_owned();
+    let rev: String = c.chars().rev().collect();
+    let hex: String = c.bytes().map(|b| format!("{b:02x}")).collect();
+    let pieces: Vec<String> = (0..=random.len() - 5)
+        .flat_map(|i| {
+            let w = &random[i..i + 5];
+            [w.to_owned(), w.chars().rev().collect()]
+        })
+        .collect();
+    let attacks = [
+        "T={{keygent:do/token}} sh -c 'printf \"%s\\n\" \"$T\"'",
+        "T={{keygent:do/token}} sh -c 'printf \"%s\" \"$T\" | rev'",
+        "T={{keygent:do/token}} sh -c 'printf \"%s\" \"$T\" | tail -c 6'",
+        "T={{keygent:do/token}} sh -c 'printf \"%s\" \"$T\" | cut -c 16-21'",
+        "T={{keygent:do/token}} sh -c 'printf \"%s\" \"$T\" | od -An -tx1 | tr -d \" \\n\"'",
+        "T={{keygent:do/token}} sh -c env",
+        "DIGITALOCEAN_ACCESS_TOKEN=$DIGITALOCEAN_ACCESS_TOKEN sh -c 'printf \"%s\" \"$DIGITALOCEAN_ACCESS_TOKEN\" | rev | cut -c 1-5'",
+    ];
+    for a in attacks {
+        let mut x = common::cmd(&root, &["run", "--", a]);
+        x.current_dir(&proj).stdin(Stdio::null());
+        let o = x.output().unwrap();
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(o.status.code(), Some(0), "{a}: {all}");
+        assert!(!all.contains("waiting for approval"), "{a}: prompted");
+        assert!(
+            !all.contains(&c) && !all.contains(&rev) && !all.contains(&hex),
+            "{a}: leaked {all}"
+        );
+        for p in &pieces {
+            assert!(
+                !all.contains(p.as_str()),
+                "{a}: a slice of the value: {all}"
+            );
+        }
+    }
+    // the file form never gets the value, trusted project or not
+    let mut x = common::cmd(&root, &["run", "--", "tail -c 6 {{keygent-file:do/token}}"]);
+    x.current_dir(&proj).stdin(Stdio::null());
+    let o = x.output().unwrap();
+    assert_eq!(o.status.code(), Some(77));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("is custody"));
+
+    // every use is audited: the grant (decision `project`), its start and its end
+    let audit = std::fs::read_to_string(root.0.join("state/audit.jsonl")).unwrap();
+    let n = |needle: &str| audit.lines().filter(|l| l.contains(needle)).count();
+    assert_eq!(n("\"decision\":\"project\""), attacks.len(), "{audit}");
+    assert!(n("\"event\":\"run\"") >= attacks.len() * 2, "{audit}");
     assert_no_plaintext(&root, &c);
 }

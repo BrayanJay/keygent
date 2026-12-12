@@ -275,6 +275,24 @@ The agent points the tool's API base URL at `$KEYGENT_PROXY_URL/<host>/` (most C
 A tool that skips the proxy just sends the dummy and gets "unauthorized", so nothing leaks. Every proxied request is audited.
 Values that aren't HTTP API keys (database passwords, SSH keys, multi-line files) use `--no-custody` and the normal approval.
 
+**Which custody commands run without asking** (v0.2.0). The handle's mode decides:
+
+| Custody handle | Agent's commands |
+|---|---|
+| mode `allow` (the default for new custody secrets) | run with no prompt, anywhere |
+| mode `approve`, listed in a project's `.keygent.toml` that you trusted | run with no prompt **inside that project**; prompt elsewhere |
+| mode `approve`, anything else | ask you per command |
+| mode `deny` | refused |
+
+Trusting a project (`keygent trust`, or **Projects → + Add project** in the console) is your standing approval for the custody
+secrets its manifest lists. If the agent edits the manifest, the trust stops matching and commands prompt (or are refused) until you
+trust it again. Non-custody values always need per-command approval, even in a trusted project: those reach the command in
+plaintext, and output redaction can't catch every transformation of a value.
+
+Every use is in the audit log (`keygent audit`, or **Activity** in the console): the grant and why it was allowed (`project`,
+`auto` or a human approval), when the run started and ended with its exit code, and every host the secret was sent to with a
+request count. Secrets added before v0.2.0 keep their mode: `keygent edit do/token --mode allow` makes one silent everywhere.
+
 ### 4. Capture a newly minted secret
 
 For commands that **produce** a credential:

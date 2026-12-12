@@ -781,9 +781,18 @@ pub fn edit(a: Args) -> Result<()> {
         ));
         if c {
             diff.push(
-                "  custody on: runs get a dummy and need no per-command approval (ADR 0022)".into(),
+                "  custody on: runs get a dummy; in mode allow or a trusted project they need no per-command approval"
+                    .into(),
             );
         }
+    }
+    // a plaintext value must not stay prompt-free just because it was a custody token before (v0.2.0)
+    let reset_mode = custody == Some(false) && mode.is_none() && rec.mode == Mode::Allow;
+    if reset_mode {
+        diff.push(
+            "  mode:        allow → approve  (without custody the command gets the real value)"
+                .into(),
+        );
     }
     if let Some(q) = db {
         let name = |on: bool| if on { "read" } else { "off" };
@@ -839,6 +848,9 @@ pub fn edit(a: Args) -> Result<()> {
     }
     if let Some(c) = custody {
         rec.custody = c;
+    }
+    if reset_mode {
+        rec.mode = Mode::Approve;
     }
     if let Some(q) = db {
         rec.db = q;
