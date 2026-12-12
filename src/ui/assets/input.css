@@ -1,0 +1,106 @@
+/* keygent console styles (ADR 0034). Compiled by the pinned Tailwind v4 standalone CLI into app.css, which is embedded
+   in keygent-ui. shadcn/ui design tokens, rebuilt without React. */
+@import "tailwindcss";
+@source "./index.html";
+@source "./app.js";
+/* classes app.js builds from a variable (stat colors) */
+@source inline("text-primary text-destructive text-success");
+
+@theme {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
+  --radius-lg: 0.75rem;
+  --radius-md: 0.5rem;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  --background: oklch(0.985 0.002 286);
+  --foreground: oklch(0.21 0.006 286);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.967 0.003 286);
+  --muted-foreground: oklch(0.552 0.016 286);
+  --border: oklch(0.92 0.004 286);
+  --ring: oklch(0.606 0.25 292);
+  --primary: oklch(0.541 0.281 293);
+  --primary-foreground: oklch(0.985 0 0);
+  --accent: oklch(0.943 0.029 295);
+  --success: oklch(0.596 0.145 163);
+  --warning: oklch(0.666 0.179 58);
+  --destructive: oklch(0.577 0.245 27);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.141 0.005 286);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.18 0.006 286);
+    --muted: oklch(0.244 0.006 286);
+    --muted-foreground: oklch(0.705 0.015 286);
+    --border: oklch(0.274 0.006 286);
+    --ring: oklch(0.702 0.183 293);
+    --primary: oklch(0.627 0.265 293);
+    --primary-foreground: oklch(0.985 0 0);
+    --accent: oklch(0.283 0.07 293);
+    --success: oklch(0.696 0.17 163);
+    --warning: oklch(0.769 0.188 70);
+    --destructive: oklch(0.704 0.191 22);
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-background text-foreground font-sans antialiased; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-ring; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-md px-3.5 h-9 text-sm font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer select-none; }
+  .btn-primary { @apply bg-primary text-primary-foreground hover:opacity-90 shadow-sm; }
+  .btn-outline { @apply border bg-card hover:bg-muted; }
+  .btn-ghost { @apply hover:bg-muted; }
+  .btn-danger { @apply bg-destructive text-white hover:opacity-90 shadow-sm; }
+  .btn-sm { @apply h-8 px-2.5 text-xs; }
+  .card { @apply rounded-lg border bg-card shadow-sm; }
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap; }
+  .badge-muted { @apply bg-muted text-muted-foreground; }
+  .badge-primary { @apply bg-accent text-primary; }
+  .badge-success { @apply bg-success/15 text-success; }
+  .badge-warning { @apply bg-warning/15 text-warning; }
+  .badge-danger { @apply bg-destructive/15 text-destructive; }
+  .nav-link { @apply flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground; }
+  .nav-link[aria-current="page"] { @apply bg-accent text-primary; }
+  .input { @apply h-9 w-full rounded-md border bg-card px-3 text-sm placeholder:text-muted-foreground; }
+  .code { @apply font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-all; }
+  .dot { @apply inline-block size-2 rounded-full; }
+
+  /* Sign-in / lock screen */
+  .signin-bg { background: radial-gradient(60rem 40rem at 50% -10%, color-mix(in oklch, var(--primary) 18%, transparent), transparent 70%), var(--background); }
+  .fp-ring { background: radial-gradient(circle, color-mix(in oklch, var(--primary) 14%, transparent) 55%, transparent 72%);
+             box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 30%, transparent), 0 0 40px -6px color-mix(in oklch, var(--primary) 55%, transparent);
+             transition: transform .15s ease; }
+  .fp-ring:hover { transform: scale(1.04); }
+  .fp-ring[data-waiting] { animation: fp-pulse 1.4s ease-in-out infinite; }
+  .fp-ring[data-locked] svg { color: var(--warning); }
+}
+
+@keyframes fp-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 30%, transparent), 0 0 30px -8px color-mix(in oklch, var(--primary) 50%, transparent); }
+  50% { box-shadow: 0 0 0 10px color-mix(in oklch, var(--primary) 0%, transparent), 0 0 60px 0 color-mix(in oklch, var(--primary) 70%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .fp-ring[data-waiting] { animation: none; } }
