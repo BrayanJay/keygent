@@ -73,6 +73,16 @@ keygent unseal                   # unlock for this session (default 8h)
 keygent status                   # sealed/unsealed, time left
 ```
 
+### Web console (optional)
+
+```sh
+keygent passkey add              # once: your passphrase in the terminal, then Touch ID in the browser
+keygent ui                       # opens the console; sign in with Touch ID
+```
+
+Approve requests, manage secrets and see activity. Every change asks for Touch ID. Values are added and shown in
+native macOS windows (with your session words), never in the browser. The console locks when you leave the tab.
+
 In Claude Code, refer to a secret by its handle, for example *"List my Stripe customers using {{keygent:stripe/live}}"*.
 The first time, you approve the exact command (Touch ID or `keygent approve`).
 Run `keygent seal` to lock the vault when you're done.

@@ -515,10 +515,12 @@ outputs. **keygent must go first:**
 
 ### 5.11 Web console (ADR 0005)
 
-The broker launches `keygent-ui` after verifying its binary, and binds the origin to that child's lifetime. Passkey login uses a header token (not a cookie)
-and gives a 15-min, metadata-only session. Each action needs its own assertion: approve/deny grants, policy and allow rules, trust/untrust, remove, rename,
-seal. **No reveal and no value entry.** Approvals use `render_for_approval()`. Enrollment needs a passphrase proof. CSP is self-only, plus `no-store`
-and Host/Origin checks. Under WSL, SSH and headless sessions it prints the URL instead of opening a browser.
+The broker launches its own `keygent __ui` child (ADR 0034: same binary), hands it a channel key over a pipe, and binds the origin to that child's
+lifetime. Passkey login uses a header token (not a cookie) and gives a 15-min, metadata-only session. Each action needs its own assertion: approve/deny
+grants, policy, trust/untrust, remove, rename, settings, seal, and view/add/rotate. **Values never enter the page**: view, add and rotate use native
+windows raised by the broker that show the session words (ADR 0034; macOS now, Linux open). Approvals use `render_for_approval()`. Enrollment needs a
+passphrase proof. CSP is self-only, plus `no-store` and Host/Origin checks. The page auto-locks when it loses focus (Settings, 0–900 s). Under WSL,
+SSH and headless sessions it prints the URL instead of opening a browser.
 
 ### 5.12 Configuration
 
@@ -896,3 +898,4 @@ broker unredacted. **Chain composer:** keygent wrapping another tool's hook so t
 | 193 | `doctor` was referenced by many messages but missing | v1 read-only, paste-safe: install, dir permissions, broker (version, hardening, audit chain, exposed count), Claude Code hooks/launcher/unchained hooks/deny backstop/sandbox socket, managed settings (`disableAllHooks`, `allowManagedHooksOnly`), disk encryption; exit 1 on FAIL ([ADR 0033](adr/0033-doctor.md)) |
 | 194 | **Security fix (v0.1.1, T2):** `{{keygent-file:<h>}}` on a custody handle ran with no approval and wrote the real value to a file, bypassing the approved-host rule | File bindings of custody handles are refused in `grant::build` (exit 77, message names the proxy form) and again at run start; regression test `custody_handles_are_never_bound_as_files` ([ADR 0022](adr/0022-credential-custody-multi-cloud.md#fix-file-placeholders-on-custody-handles-v011-2026-12-12)) |
 | 195 | Phase 4 owner decisions: shadcn-look console, a secure signature check, and add/view/delete from the console with nothing leaking to the browser or extensions | Tailwind v4 standalone CLI (no npm) + vanilla JS, ≤ 25 KB compressed; ES256 via `ring` (already linked; `p256` would exceed the x86_64-musl cap) as the one exception to RustCrypto-only (§4); console sign-in is passkey only; `rm` by per-action assertion (amends §5.5.1); add/rotate/view only in **native dialogs raised by the broker** (macOS secure text field, Linux `pinentry`) with session words, so values never enter the browser; terminal `reveal` keeps its passphrase rule ([ADR 0034](adr/0034-web-console-build-and-native-value-dialogs.md)) |
+| 196 | Console as built (v0.2.0) differs from §5.11 / row 195 in places | Same binary (`keygent __ui`) instead of `keygent-ui`; broker↔child channel key `K_ui` (Welcome proof + per-call MAC); console writes are broker-side, each after its own assertion (extends ADR 0015); native windows via `/usr/bin/osascript` (script over stdin), Linux fails closed for now; `console_lock` security setting (tag `0x0806`); new audit events; frames 65–68 ([ADR 0034 "As built"](adr/0034-web-console-build-and-native-value-dialogs.md#as-built-v020-2026-12-12)) |

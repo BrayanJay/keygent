@@ -1,6 +1,6 @@
 # ADR 0034 — Web console: front-end build, ES256 via ring, values only in native dialogs
 
-- **Status:** accepted (owner decisions 2026-12-12). Amends [ADR 0005](0005-web-console.md) and SPEC §5.5.1 / §5.11.
+- **Status:** accepted (owner decisions 2026-12-12), built in v0.2.0 (see "As built"). Amends [ADR 0005](0005-web-console.md), [ADR 0015](0015-phase2-m4-audit-rules-trust-capture.md) and SPEC §5.5.1 / §5.11.
 - **Date:** 2026-12-12
 - **Verified against:** design only. WebAuthn on `http://localhost` is pending [spike 09](../spikes/09-webauthn-localhost.md).
   Tailwind CSS v4 standalone CLI and ring 0.17 (already in `Cargo.lock` through rustls) are measured during the build.
@@ -86,3 +86,45 @@ Facts that constrain this:
   CredUI.
 - **Re-check:** spike 09 results (browsers, UP/UV flags), the size of the embedded assets, and the macOS secure-input behavior in a
   spike before the entry dialog ships.
+
+## As built (v0.2.0, 2026-12-12)
+
+Where the build differs from the decision above, and why:
+
+- **One binary, `keygent __ui`, not a separate `keygent-ui`.** The console server is a hidden subcommand that only the broker
+  starts. Install, Homebrew and release stay a single, already-verified binary, so ADR 0005's "replaced UI binary" residual
+  (T3) goes away rather than needing a hash pin. The server holds no secret type (`src/ui`, preflight gate) and makes no
+  decisions; every check runs in the broker (`broker/console.rs`).
+- **Channel key `K_ui`.** At spawn the broker writes a random 32-byte key to the child's stdin; the child prints its port. A
+  `Ui` connection's `Welcome` proves `K_ui` instead of the vault proof (the child has no vault key), and every `UiCall`
+  carries `ui_mac(K_ui, "kg/v1/ui-req", nb, nc, path, session, body)`. A `Ui` connection may send only `UiCall`, and only a
+  `Ui` connection may send it. The child exits when the broker closes its stdin; when the child exits, the broker drops its
+  origin with every session, challenge and enrollment ticket.
+- **Broker-side writes authorized by a passkey.** Console `rm`, `rename`, policy, settings, `add` and `rotate` are
+  broker-side vault writes (`Shared::write_vault`), each after its own verified assertion. This extends ADR 0015, which
+  limited broker writes to capability-reducing or create-only changes; the passkey assertion is the human approval that
+  ADR 0015 relied on the passphrase for. They mirror the terminal commands' checks (handle and host validation, strength
+  floor, redactor cap, collision check) and are audited with `channel: console`.
+- **Native windows use `/usr/bin/osascript`**, not an `NSSecureTextField` FFI. That means no new `unsafe` code. The
+  script, and with it the value, goes over stdin, never argv; the environment is empty. Entry uses `with hidden answer` (a
+  secure field). Viewing uses a copyable field and `giving up after 30`; its stdout goes to /dev/null. One window at a time.
+  **Linux:** view, add and rotate from the console fail closed with a one-line message for now (terminal commands still
+  work); `pinentry` support is open.
+- **Console lock** is `Security.console_lock_secs` (index tag `0x0806`, choices 0 / 30 / 60 / 300 / 900, default 60). It's
+  written only when changed, so vaults that never set it keep their exact encoding. Changing it needs Touch ID.
+- **Enrollment link:** `keygent passkey add` proves the passphrase (`proof_c` over the label, frame `PASSKEY_ENROLL`). The
+  broker mints a one-time 16-byte ticket (5 min), and the page removes it from the address bar on load.
+- **Front end:** 20.9 KB gzipped in total, embedded pre-compressed (`scripts/build-ui.sh`: Tailwind v4.3.5 standalone CLI,
+  `gzip -9n`). The sign-in animation (fingerprint → auth line → vault, green on success) is plain SVG and CSS. A Lottie
+  player was considered and rejected: about 250 KB of third-party JavaScript running in the page the human trusts for
+  approvals.
+- **Size:** aarch64-darwin release 1,637,616 → 1,720,640 B (+83,024: assets, HTTP server, console logic, ring ECDSA verify now
+  linked). x86_64-musl was 2,051,560 B, so it's expected to cross the 2 MB **target** (still far under the 3 MB hard cap,
+  ADR 0023); measured at release.
+- **Tests:** `tests/console.rs` runs the real broker and `__ui` over HTTP with a software ES256 passkey. It covers enrollment
+  through a single-use ticket; sign-in; metadata-only state (no canary); an approved delete; replay of a used assertion;
+  a non-enrolled authenticator; a foreign origin; an approval for one action redeemed as another; wrong Host or Origin;
+  missing or forged sessions; unknown actions; lock; and enrollment without the passphrase. Unit tests cover the challenge
+  binding, strict hex, HTTP parsing (including smuggling cases), AppleScript quoting and the one-window rule.
+- **Not verified by automation:** a real Touch ID passkey in Safari and Chrome (spike 09), and the osascript windows on screen.
+  Both need a human.

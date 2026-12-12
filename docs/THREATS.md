@@ -50,7 +50,12 @@
 | Agent restores an older `vault.kgt` | T2 on Linux/Windows (keystore readable), T3 on macOS | in-memory generation check, OS-keystore tripwire, `rekey` rotates the DEK. **Defeatable by T3** |
 | Agent spoofs the console (kills UI, binds the port) | T2 | broker-launched UI, origin bound to that child's lifetime |
 | Agent steals the console session | T2 | header token (no cookie), metadata-only, every action needs its own assertion |
-| Agent enrolls its own passkey | T2 | enrollment needs a passphrase proof |
+| Agent enrolls its own passkey | T2 | enrollment needs a passphrase proof; the enrollment ticket is single-use, 5 min (ADR 0034) |
+| Agent talks to the broker as the console (forged `UiCall`) | T2 | `UiCall` needs `ui_mac` under the channel key the broker gave its own `__ui` child over a pipe; refused otherwise (ADR 0034) |
+| Agent squats the socket to collect console assertions | T2 | the `__ui` child checks the broker's `Welcome` proves the channel key before relaying anything (ADR 0034) |
+| Agent replays a console approval, or spends it on another action | T2 | single-use 60 s challenge bound to action, handle and parameters; origin and UP+UV checked by the broker (`tests/console.rs`) |
+| Agent shows a look-alike "enter value" window | T2 | every real console value window shows the session words from the human's terminal; the human cancels a mismatch (**human check**) |
+| Same-user process captures the console's view-value window | T3 | **residual**, as for terminal `reveal` (needs Screen Recording permission) |
 | Agent drives the browser (computer use) | T2 | OS UV prompt can't be passed by software |
 | Child double-forks to keep the secret | T2 | Job Object, subreaper; macOS run-id sweep (**best effort**) |
 | Path deny bypass (case, symlink, 8.3, ADS, `\\?\`) | T2 | canonicalize, then match |
