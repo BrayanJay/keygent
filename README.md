@@ -454,27 +454,47 @@ A local dashboard for your vault, unlocked with a passkey (Touch ID, iCloud Keyc
 keygent unseal
 keygent passkey add      # once: asks for your passphrase, then opens the browser to create the passkey
 keygent ui               # opens http://localhost:<random-port>; sign in with Touch ID
+keygent ui --login       # or: type your passphrase here in the terminal, and the browser signs in
 ```
 
-- **Overview:** secrets, requests waiting for you, exposed secrets, custody hosts and recent activity.
-- **Approvals:** approve or deny agent requests. Approve unlocks only after you've scrolled to the end of the command.
-- **Secrets:** grouped by prefix with a filter, each with Overview, Policy, Usage (copyable `{{keygent:…}}`) and
-  Activity tabs. Add, view, rotate, rename, change policy and delete.
-- **Projects** (untrust), **Activity** (the audit log) and **Settings** (auto-lock, passkeys).
+- **Overview:** vault status, requests waiting for you, exposed secrets, custody hosts and recent activity.
+- **Approvals:** approve or deny agent commands (Approve unlocks only after you've scrolled to the end of the command).
+  You also see requests to send a custody secret to a **new host**: allow it once and it's trusted from then on.
+- **Secrets:** a filterable table. Each secret has Overview, **Hosts** (add, edit, remove approved hosts), Policy, Usage
+  (copyable `{{keygent:…}}`) and Activity tabs. Add, view, rotate, rename and delete.
+- **Projects:** add a project (keygent shows its `.keygent.toml` before you trust it) or untrust one.
+- **Activity:** the audit log as a table with exact times, filterable by type. **Settings:** auto-lock and passkeys.
 
 How it stays safe:
 
-- **Every change asks for Touch ID again**, and that approval only covers that one change. A stolen browser session can
-  only look.
-- **Values never enter the browser.** Viewing a value opens a native macOS window that closes itself after 30 seconds.
-  Adding or rotating one opens a native window with a hidden field. Both show your **session words**, the ones printed in
-  your terminal at `unseal`. If they don't match, cancel. Browser extensions can't see any of it. (On Linux, add and view
-  stay in the terminal for now: `keygent add`, `keygent reveal`.)
-- **Your passphrase is never typed in the browser.** Adding a passkey needs it, in your own terminal.
+- **Every change needs your approval again**, and that approval covers only that one change: Touch ID for a passkey
+  session, or your computer's own prompt for a passphrase session. A stolen browser session can only look.
+- **Values never enter the browser.** Viewing a value opens a native window that closes itself after 30 seconds. Adding
+  or rotating one opens a native window with a hidden field (macOS, or `pinentry` on Linux). Both show your **session
+  words**, the ones printed in your terminal at `unseal`. If they don't match, cancel. Browser extensions can't see any
+  of it.
+- **Your passphrase is never typed in the browser.** `keygent passkey add` and `keygent ui --login` ask for it in your
+  own terminal.
 - **Auto-lock:** the console locks when you leave the tab (immediately, after 30 s, 1 min, 5 min or 15 min; Settings).
   Unlocking is a fresh Touch ID sign-in.
 - keygent's broker starts the console itself, on a random port that's reachable only from this computer, and accepts
   passkeys only from that page. Nothing is hosted, and nothing leaves your computer.
+
+### 8b. Turn keygent off, or erase it in an emergency
+
+```sh
+keygent shutdown         # passphrase: seals the broker and removes keygent's Claude Code hooks; your vault stays
+keygent start            # puts the hooks back and unseals
+keygent safeguard        # EMERGENCY: erases the vault on this computer
+```
+
+- **`shutdown`** keeps your vault but takes keygent out of the way: nothing is wrapped or blocked until `start`. Your
+  other Claude Code hooks (lean-ctx, for example) stay as they were.
+- **`safeguard`** is for a suddenly compromised device. It asks for **Touch ID** (or your fingerprint), not your
+  passphrase, because a keylogger could capture a typed one. Then you type `ERASE MY VAULT`. It seals the broker,
+  destroys the device key (so no copy of the vault opens with your passphrase anywhere), erases the vault and its
+  previous copies, and removes the hooks. The audit log is kept for investigation (`--all` erases it too). If you made a
+  `keygent backup` and kept it offline, your **recovery key** restores it on a clean machine.
 
 ### 9. Audit and exposure
 
@@ -522,7 +542,8 @@ Every run that uses an exposed handle prints a one-line reminder to `keygent rot
 | Approvals | `pending` · `approve [--remember]`🔑 · `deny` |
 | Agent-safe | `ls` · `run -- <cmd>` · `capture <handle> -- <cmd>` · `check <cmd>` · `untrust` · `request <handle> [--for "<reason>"]` (asks you to add a missing secret; you answer with `keygent add`) · `query <handle> '<SELECT …>' | '<GET key>'` (read-only Postgres/Redis query made by keygent; needs `edit <handle> --db read`) |
 | Project | `manifest init` · `manifest add <handle> [--env NAME] [--file]` · `trust`🔑 |
-| Console | `ui [--no-open]` · `passkey add [--label NAME]`🔑 · `passkey rm <label>`🔑 (passkeys are listed in the console's Settings) |
+| Console | `ui [--login] [--no-open]` · `passkey add [--label NAME]`🔑 · `passkey rm <label>`🔑 (passkeys are listed in the console's Settings) |
+| Lifecycle | `shutdown`🔑 · `start [--ttl 8h]` · `safeguard [--all]` (Touch ID + typed phrase; erases the vault) |
 | Integration | `integrate claude [--project] [--remove]` · `integrate lean-ctx [--remove]` · `doctor` · `uninstall [--purge]` |
 | Audit | `audit [--since] [--verify]` · `exposed` |
 | Agents (MCP) | `mcp`: stdio MCP server for any agent: `list_handles`, `run`, `http_request`, `request_handle` (ADR 0028, 0029) · `mcp-wrap -- '<server>'`: run another MCP server with its secret, output redacted (ADR 0030) |

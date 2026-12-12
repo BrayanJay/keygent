@@ -108,13 +108,24 @@ Where the build differs from the decision above, and why:
 - **Native windows use `/usr/bin/osascript`**, not an `NSSecureTextField` FFI. That means no new `unsafe` code. The
   script, and with it the value, goes over stdin, never argv; the environment is empty. Entry uses `with hidden answer` (a
   secure field). Viewing uses a copyable field and `giving up after 30`; its stdout goes to /dev/null. One window at a time.
-  **Linux:** view, add and rotate from the console fail closed with a one-line message for now (terminal commands still
-  work); `pinentry` support is open.
+  **Linux:** `pinentry` from the same fixed, ownership-checked paths as the approval dialog (ADR 0025): `GETPIN` with a
+  hidden field for entry, `MESSAGE` for view, in the desktop session the broker was unsealed from (none: fail closed).
+  Cross-compiled for aarch64-musl; not yet run on a real Linux desktop. **Windows:** pending the platform layer
+  (ADR 0010).
 - **Console lock** is `Security.console_lock_secs` (index tag `0x0806`, choices 0 / 30 / 60 / 300 / 900, default 60). It's
   written only when changed, so vaults that never set it keep their exact encoding. Changing it needs Touch ID.
 - **Enrollment link:** `keygent passkey add` proves the passphrase (`proof_c` over the label, frame `PASSKEY_ENROLL`). The
   broker mints a one-time 16-byte ticket (5 min), and the page removes it from the address bar on load.
-- **Front end:** 20.9 KB gzipped in total, embedded pre-compressed (`scripts/build-ui.sh`: Tailwind v4.3.5 standalone CLI,
+- **Passphrase sign-in (owner request):** the page never takes the passphrase. `keygent ui --login` proves it in the
+  terminal (frame `UI_LOGIN`, label `console-login`), and the broker mints a one-time 2-minute link (`#login=`). A
+  passphrase session confirms each action with the OS prompt raised by the broker's own `__uv` helper
+  (`native::confirm`, zero grant id/key, so the helper can't approve anything else). Only an explicit `y` counts.
+- **Hosts and projects:** the console lists custody host requests (`allow handle → host?`, ADR 0022 C1c); approving one
+  adds the host for good. A per-secret hosts editor saves through the policy action. "Add project" trusts a
+  `.keygent.toml`: the broker reads it, the page shows the full text and hash, and the approval binds that hash. At
+  commit the broker re-reads the file and refuses if it changed.
+- **Front end:** 25.7 KB gzipped in total (target raised from 25 to 32 KB for the v0.2 pages: tables, icons, hosts,
+  projects), embedded pre-compressed (`scripts/build-ui.sh`: Tailwind v4.3.5 standalone CLI,
   `gzip -9n`). The sign-in animation (fingerprint → auth line → vault, green on success) is plain SVG and CSS. A Lottie
   player was considered and rejected: about 250 KB of third-party JavaScript running in the page the human trusts for
   approvals.
@@ -126,5 +137,7 @@ Where the build differs from the decision above, and why:
   a non-enrolled authenticator; a foreign origin; an approval for one action redeemed as another; wrong Host or Origin;
   missing or forged sessions; unknown actions; lock; and enrollment without the passphrase. Unit tests cover the challenge
   binding, strict hex, HTTP parsing (including smuggling cases), AppleScript quoting and the one-window rule.
-- **Not verified by automation:** a real Touch ID passkey in Safari and Chrome (spike 09), and the osascript windows on screen.
-  Both need a human.
+  Also covered: the passphrase link (single use, wrong passphrase gets none), OS-confirmed actions (refused, then
+  approved), and trusting a project (with a manifest changed after review refused).
+- **Verified by the owner (2026-12-12, macOS):** real Touch ID passkey registration and sign-in on `http://localhost`, and
+  the osascript view window. Not yet: Firefox/Edge, a real Linux desktop.

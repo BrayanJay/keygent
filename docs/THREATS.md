@@ -56,6 +56,10 @@
 | Agent replays a console approval, or spends it on another action | T2 | single-use 60 s challenge bound to action, handle and parameters; origin and UP+UV checked by the broker (`tests/console.rs`) |
 | Agent shows a look-alike "enter value" window | T2 | every real console value window shows the session words from the human's terminal; the human cancels a mismatch (**human check**) |
 | Same-user process captures the console's view-value window | T3 | **residual**, as for terminal `reveal` (needs Screen Recording permission) |
+| Agent signs in to the console with the passphrase | T2 | the passphrase is only ever typed in the terminal (`ui --login` proof); the link is single-use for 2 min; every action still needs the broker-raised OS prompt (ADR 0034) |
+| Agent turns keygent off (`shutdown`) | T1 | passphrase required; a T2 agent can edit `settings.json` itself (ADR 0003, 0035) |
+| Agent wipes the vault (`safeguard`) | T2 | needs the human's Touch ID or passphrase plus the typed phrase (ADR 0035) |
+| Keylogger on a compromised device during `safeguard` | T3 | the OS prompt comes first; the passphrase is asked only when no OS prompt exists (ADR 0035) |
 | Agent drives the browser (computer use) | T2 | OS UV prompt can't be passed by software |
 | Child double-forks to keep the secret | T2 | Job Object, subreaper; macOS run-id sweep (**best effort**) |
 | Path deny bypass (case, symlink, 8.3, ADS, `\\?\`) | T2 | canonicalize, then match |

@@ -111,7 +111,7 @@ Security settings never live here (SPEC §5.12). Unknown keys → warning.
 ```
 
 `event` values: `unseal`, `seal`, `run`, `capture`, `grant`, `approve`, `deny`, `add`, `rotate`, `rm`, `rename`, `edit`, `trust`,
-`untrust`, `reveal`, `passkey_add`, `passkey_rm`, `passkey_counter`, `console_login`, `console_auth_fail`, `auth_fail`, `exposed`, `migrate`
+`untrust`, `reveal`, `passkey_add`, `passkey_rm`, `passkey_counter`, `console_login`, `console_login_passphrase`, `console_auth_fail`, `auth_fail`, `exposed`, `migrate`
 (console actions are audited with `"channel":"console"`, ADR 0034). `cmd` is the rendered template with placeholders,
 always passed through the redactor. **MAC input** = `enc(prev_mac) ‖ enc(L)`, where `L` is the exact UTF-8 bytes of the line **as written**,
 with the trailing `,"mac":"…"` member removed (the writer always emits `mac` last, with no whitespace). Verifiers strip that same suffix
