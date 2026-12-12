@@ -175,3 +175,20 @@ for a provider.
   - `tests/custody.rs::first_use_of_a_new_host_asks_the_human`: the full curl flow on macOS and Linux;
   - a proxy unit test with a live check;
   - a mutation (an always-true check) fails the e2e test at step 1.
+
+## Fix: file placeholders on custody handles (v0.1.1, 2026-12-12)
+
+- **Gap (T2).** `{{keygent-file:<h>}}` on a custody handle built a grant with no approval, because the "custody only, no
+  prompt" check looked at handles and not at how they were bound. The run then wrote the **real** value to the temp file,
+  because file bindings were filled before the custody check. A command could read that file and send the value to any
+  host. Output redaction still hid it from the agent's transcript, but the "value goes only to approved hosts" guarantee
+  above didn't hold. Affected: v0.1.0.
+- **Fix.** Custody values never go into a file:
+  - `grant::build` refuses a file binding of a custody handle with
+    `keygent: <h> is custody — use {{keygent:…}} + $KEYGENT_PROXY_URL/<host>/, not a file` (exit 77), so the agent
+    switches to the proxy form;
+  - the broker's run start refuses the same binding again, in case a grant ever carries one (defence in depth).
+  Values that a tool must read from a file use `--custody off` and the normal approval.
+- **Verified:** `broker::grant::tests::custody_handles_are_never_bound_as_files` covers a file binding alone, with a
+  non-custody secret, and with the same handle also used as an env placeholder. Without the fix, the first case builds an
+  approved grant.

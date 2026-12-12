@@ -534,6 +534,16 @@ pub fn build(
         }
         bindings.push(b);
     }
+    // ADR 0022: a custody value never leaves the broker. `{{keygent-file:<h>}}` would write the real value to a file,
+    // so it is refused for custody handles: the agent uses the proxy instead (fail closed, v0.1.1 security fix)
+    if let Some(b) = bindings
+        .iter()
+        .find(|b| b.file && lookup(snap, &b.handle).is_some_and(|x| x.custody))
+    {
+        return Err(Error::Policy(crate::error::PolicyMsg::CustodyFile(
+            b.handle.clone(),
+        )));
+    }
     // custody handles reach the child only as dummies, so a command using nothing else needs no per-command approval
     // (ADR 0022); a capture always needs approval: it writes a new secret into the vault (ADR 0015 §5, review fix)
     let custody_only = !handles.is_empty()
@@ -1065,6 +1075,51 @@ mod tests {
             "a non-custody secret needs the human"
         );
         assert_eq!(mixed.custody, vec!["do/token".to_owned()]);
+        std::fs::remove_dir_all(p).unwrap();
+    }
+
+    /// v0.1.1 security fix: `{{keygent-file:<h>}}` on a custody handle ran with no approval and wrote the real value
+    /// to a file the command could send anywhere. It is refused, alone or next to other secrets.
+    #[test]
+    fn custody_handles_are_never_bound_as_files() {
+        let p = tmp_project();
+        let mut ix = index();
+        ix.handles
+            .push(new_handle("do/token", "DO_TOKEN", "", Mode::Approve, 0)); // custody on (default)
+        let snap = policy_snapshot(&ix);
+        for cmd in [
+            "T=$(cat {{keygent-file:do/token}}) true",
+            "T=$(cat {{keygent-file:do/token}}) S={{keygent:stripe/live}} true",
+            "T={{keygent:do/token}} F=$(cat {{keygent-file:do/token}}) true",
+        ] {
+            let r = build(
+                &req(cmd, p.to_str().unwrap()),
+                &snap,
+                &[],
+                "/usr/bin:/bin",
+                None,
+            );
+            assert!(
+                matches!(
+                    r,
+                    Err(Error::Policy(crate::error::PolicyMsg::CustodyFile(ref h))) if h == "do/token"
+                ),
+                "{cmd}"
+            );
+        }
+        // a non-custody handle may still be bound as a file (it waits for the human)
+        let g = build(
+            &req(
+                "S=$(cat {{keygent-file:stripe/live}}) true",
+                p.to_str().unwrap(),
+            ),
+            &snap,
+            &[],
+            "/usr/bin:/bin",
+            None,
+        )
+        .unwrap();
+        assert_eq!(g.state, State::Pending);
         std::fs::remove_dir_all(p).unwrap();
     }
 

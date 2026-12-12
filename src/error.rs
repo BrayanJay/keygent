@@ -33,6 +33,8 @@ pub enum PolicyMsg {
     NotTrusted,
     /// A custody handle whose value has line breaks or other control bytes (ADR 0022: custody needs a plain token).
     CustodyMultiline(String),
+    /// `{{keygent-file:<h>}}` on a custody handle: the real value would land in a file the command can read (ADR 0022).
+    CustodyFile(String),
     /// `db_query` on a handle the human hasn't enabled for queries (K3, ADR 0031).
     DbOff(String),
     /// A run asked for from inside an agent's OS sandbox that no human approved yet (ADR 0032).
@@ -201,6 +203,7 @@ impl fmt::Display for Error {
                 PolicyMsg::NoRemember => f.write_str("keygent: --remember isn't available for this run (it runs code keygent can't fully show)"),
                 PolicyMsg::NotTrusted => f.write_str("keygent: .keygent.toml changed — ask the user to run 'keygent trust'"),
                 PolicyMsg::CustodyMultiline(h) => write!(f, "keygent: {} has control bytes — ask the user to set '--custody off'", short(h)),
+                PolicyMsg::CustodyFile(h) => write!(f, "keygent: {} is custody — use {{{{keygent:…}}}} + $KEYGENT_PROXY_URL/<host>/, not a file", short_n(h, 24)),
                 PolicyMsg::SandboxApproval => f.write_str("keygent: a sandboxed command needs approval — ask the user to run 'keygent approve'"),
                 PolicyMsg::DbOff(h) => write!(f, "keygent: queries on {} are off — ask the user: keygent edit {} --db read", short_n(h, 24), short_n(h, 24)),
             },
@@ -327,6 +330,7 @@ mod tests {
             Error::Policy(PolicyMsg::NoRemember),
             Error::Policy(PolicyMsg::NotTrusted),
             Error::Policy(PolicyMsg::CustodyMultiline(long.clone())),
+            Error::Policy(PolicyMsg::CustodyFile(long.clone())),
             Error::Policy(PolicyMsg::DbOff(long.clone())),
             Error::Policy(PolicyMsg::SandboxApproval),
             Error::SandboxBlocked,
