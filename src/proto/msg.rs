@@ -555,6 +555,125 @@ pub fn decode_request_handle(b: &[u8]) -> Result<(String, Option<String>), TlvEr
     Ok((handle, why))
 }
 
+/// Console API bodies are small JSON documents (ADR 0034).
+pub const MAX_UI_BODY: usize = 64 * 1024;
+
+/// `UiCall` (ADR 0034). `mac` covers the handshake nonces and every other field (`ui_request_bytes`).
+pub struct UiCall {
+    pub path: String,
+    pub session: Option<[u8; 32]>,
+    pub body: Vec<u8>,
+    pub mac: [u8; 32],
+}
+
+impl UiCall {
+    pub fn encode(&self) -> Result<Vec<u8>, TlvError> {
+        let mut e = enc();
+        e.utf8(t::UI_PATH, &self.path)?;
+        if let Some(s) = &self.session {
+            e.bytes(t::UI_SESSION, s)?;
+        }
+        e.bytes(t::UI_BODY, &self.body)?;
+        e.bytes(t::UI_MAC, &self.mac)?;
+        Ok(done(e))
+    }
+    pub fn decode(b: &[u8]) -> Result<Self, TlvError> {
+        let mut d = Decoder::new(b, Endian::Big)?;
+        let v = d.req(t::UI_PATH)?;
+        let path = string(&d, t::UI_PATH, v)?;
+        let session = match d.opt(t::UI_SESSION)? {
+            Some(v) => Some(d.as_array(t::UI_SESSION, v)?),
+            None => None,
+        };
+        let v = d.req(t::UI_BODY)?;
+        if v.len() > MAX_UI_BODY {
+            return Err(TlvError::TooLarge);
+        }
+        let body = v.to_vec();
+        let v = d.req(t::UI_MAC)?;
+        let mac = d.as_array(t::UI_MAC, v)?;
+        d.finish()?;
+        Ok(UiCall {
+            path,
+            session,
+            body,
+            mac,
+        })
+    }
+    /// The fields the MAC covers, besides the nonces: path, session (empty when absent), body.
+    pub fn mac_fields(&self) -> [&[u8]; 3] {
+        [
+            self.path.as_bytes(),
+            self.session.as_ref().map_or(&[][..], |s| &s[..]),
+            &self.body,
+        ]
+    }
+}
+
+pub fn encode_ui_reply(status: u32, body: &[u8]) -> Result<Vec<u8>, TlvError> {
+    let mut e = enc();
+    e.bytes(t::UI_BODY, body)?;
+    e.u32(t::UI_STATUS, status)?;
+    Ok(done(e))
+}
+
+pub fn decode_ui_reply(b: &[u8]) -> Result<(u32, Vec<u8>), TlvError> {
+    let mut d = Decoder::new(b, Endian::Big)?;
+    let v = d.req(t::UI_BODY)?;
+    if v.len() > MAX_UI_BODY.saturating_mul(4) {
+        return Err(TlvError::TooLarge);
+    }
+    let body = v.to_vec();
+    let v = d.req(t::UI_STATUS)?;
+    let status = d.as_u32(t::UI_STATUS, v)?;
+    d.finish()?;
+    Ok((status, body))
+}
+
+/// `PasskeyEnroll` (ADR 0034): the label the human chose and the passphrase proof over it.
+pub fn encode_enroll(label: &str, proof: Option<&[u8; 32]>) -> Result<Vec<u8>, TlvError> {
+    let mut e = enc();
+    e.utf8(t::UI_LABEL, label)?;
+    if let Some(p) = proof {
+        e.bytes(t::UI_PROOF, p)?;
+    }
+    Ok(done(e))
+}
+
+pub fn decode_enroll(b: &[u8]) -> Result<(String, Option<[u8; 32]>), TlvError> {
+    let mut d = Decoder::new(b, Endian::Big)?;
+    let v = d.req(t::UI_LABEL)?;
+    let label = string(&d, t::UI_LABEL, v)?;
+    let proof = match d.opt(t::UI_PROOF)? {
+        Some(v) => Some(d.as_array(t::UI_PROOF, v)?),
+        None => None,
+    };
+    d.finish()?;
+    Ok((label, proof))
+}
+
+/// `UiLaunch` / `PasskeyEnroll` reply: the console port, plus the enrollment ticket for `PasskeyEnroll`.
+pub fn encode_launched(port: u32, ticket: Option<&[u8; 16]>) -> Result<Vec<u8>, TlvError> {
+    let mut e = enc();
+    e.u32(t::UI_PORT, port)?;
+    if let Some(tk) = ticket {
+        e.bytes(t::UI_TICKET, tk)?;
+    }
+    Ok(done(e))
+}
+
+pub fn decode_launched(b: &[u8]) -> Result<(u32, Option<[u8; 16]>), TlvError> {
+    let mut d = Decoder::new(b, Endian::Big)?;
+    let v = d.req(t::UI_PORT)?;
+    let port = d.as_u32(t::UI_PORT, v)?;
+    let ticket = match d.opt(t::UI_TICKET)? {
+        Some(v) => Some(d.as_array(t::UI_TICKET, v)?),
+        None => None,
+    };
+    d.finish()?;
+    Ok((port, ticket))
+}
+
 pub fn encode_u32(tag: u16, v: u32) -> Result<Vec<u8>, TlvError> {
     let mut e = enc();
     e.u32(tag, v)?;

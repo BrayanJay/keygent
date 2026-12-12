@@ -78,6 +78,8 @@ pub mod security {
     pub const RUN_MAX_MINUTES: u16 = 0x0803;
     pub const REMEMBER_ENABLED: u16 = 0x0804;
     pub const DEFAULT_MODE: u16 = 0x0805;
+    /// Console auto-lock in seconds (ADR 0034). Written only when it differs from the default.
+    pub const CONSOLE_LOCK: u16 = 0x0806;
 }
 
 pub mod audit_anchor {
@@ -136,6 +138,16 @@ pub mod proto {
     pub const CAPTURE: u16 = 0x104e;
     /// `Approve`: the passphrase came from the broker-spawned approval dialog (ADR 0025), not a terminal. Optional.
     pub const CHANNEL: u16 = 0x104f;
+    /// Web console (ADR 0034).
+    pub const UI_PATH: u16 = 0x1050;
+    pub const UI_SESSION: u16 = 0x1051;
+    pub const UI_BODY: u16 = 0x1052;
+    pub const UI_MAC: u16 = 0x1053;
+    pub const UI_STATUS: u16 = 0x1054;
+    pub const UI_PORT: u16 = 0x1055;
+    pub const UI_TICKET: u16 = 0x1056;
+    pub const UI_LABEL: u16 = 0x1057;
+    pub const UI_PROOF: u16 = 0x1058;
 }
 
 /// Unseal handoff over the inherited pipe (CLI → `keygent broker`), little-endian TLV. Range `0x20xx`.

@@ -35,8 +35,11 @@ function toast(msg, kind = "success") {
   $("toasts").append(t);
   setTimeout(() => t.remove(), 4500);
 }
+// Times arrive as RFC 3339 strings (audit), Unix seconds (vault) or milliseconds (preview).
+const ms = (t) => (typeof t === "string" ? Date.parse(t) : typeof t === "number" ? (t < 1e12 ? t * 1000 : t) : NaN);
 const ago = (t) => {
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (Number.isNaN(ms(t))) return "";
+  const s = Math.max(0, Math.round((Date.now() - ms(t)) / 1000));
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`;
 };
 const left = (secs) => secs >= 3600 ? `${Math.floor(secs / 3600)}h ${Math.round((secs % 3600) / 60)}m` : `${Math.round(secs / 60)}m`;
@@ -91,28 +94,94 @@ async function refresh() {
 }
 
 // ── Sign in / out ──────────────────────────────────────────────────────────
+const scene = (s) => $("signin-icon").setAttribute("data-state", s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+let restState = "idle"; // what the scene shows between attempts (idle or locked)
+
 async function signIn() {
+  if (enrollTicket) return enroll();
   const btn = $("signin-btn");
   if (btn.disabled) return;
   btn.disabled = true;
   const label = btn.textContent;
   btn.textContent = "Waiting for Touch ID…";
-  $("signin-icon").toggleAttribute("data-waiting", true);
+  scene("scan");
   $("signin-msg").textContent = "";
   try {
     const begin = await call("/api/login/begin", {});
     const proof = await assertion(begin);
     const done = await call("/api/login/finish", { id: begin.id, proof });
     token = done.token;
+    // accepted: let the auth line reach the vault before the console opens
+    scene("ok");
+    btn.textContent = "Unlocked";
+    await sleep(reducedMotion() ? 200 : 1500);
     $("signin").classList.add("hidden");
     $("app").classList.remove("hidden");
     await refresh();
+    scene(restState = "idle");
   } catch (e) {
     $("signin-msg").textContent = e.name === "NotAllowedError" ? "Cancelled — try again" : e.message;
+    scene("err");
+    setTimeout(() => scene(restState), 600);
   } finally {
     btn.disabled = false;
     btn.textContent = label;
-    $("signin-icon").toggleAttribute("data-waiting", false);
+  }
+}
+
+// ── Passkey enrollment (link from `keygent passkey add`, one use, 5 min) ──
+let enrollTicket = null;
+function enrollMode() {
+  const m = /^#enroll=([A-Za-z0-9_-]{22})$/.exec(location.hash);
+  if (!m) return;
+  enrollTicket = m[1];
+  history.replaceState(null, "", "/"); // the ticket leaves the address bar and history right away
+  $("signin-title").textContent = "Add a passkey";
+  $("signin-desc").textContent = "Your terminal asked to register a passkey for this console. Touch the sensor to create it.";
+  $("signin-btn").textContent = "Create passkey";
+}
+async function enroll() {
+  const btn = $("signin-btn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  scene("scan");
+  $("signin-msg").textContent = "";
+  try {
+    const begin = await call("/api/enroll/begin", { ticket: enrollTicket });
+    busy++;
+    let cred;
+    try {
+      cred = await navigator.credentials.create({ publicKey: {
+        rp: { id: "localhost", name: "keygent" },
+        user: { id: unb64u(begin.user), name: begin.label, displayName: `keygent — ${begin.label}` },
+        challenge: unb64u(begin.challenge),
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+        excludeCredentials: (begin.credentials || []).map((id) => ({ type: "public-key", id: unb64u(id) })),
+        attestation: "none", timeout: 60000,
+      } });
+    } finally {
+      busy--;
+    }
+    await call("/api/enroll/finish", { id: begin.id, proof: {
+      attestation: b64u(cred.response.attestationObject), clientData: b64u(cred.response.clientDataJSON) } });
+    enrollTicket = null;
+    scene("ok");
+    await sleep(reducedMotion() ? 200 : 1500);
+    scene(restState = "idle");
+    $("signin-title").textContent = "Passkey added";
+    $("signin-desc").textContent = "Sign in with it now. You can add more from your terminal.";
+    $("signin-btn").textContent = "Sign in with Touch ID";
+  } catch (e) {
+    $("signin-msg").textContent = e.name === "NotAllowedError" ? "Cancelled — run 'keygent passkey add' again" : e.message;
+    enrollTicket = null; // the ticket was single-use
+    scene("err");
+    setTimeout(() => scene(restState), 600);
+    $("signin-btn").textContent = "Sign in with Touch ID";
+  } finally {
+    btn.disabled = false;
   }
 }
 // Drop the session everywhere: forget the token, wipe what was on screen, tell the broker (best effort; its own
@@ -121,7 +190,8 @@ function signOut(msg, locked) {
   const t = token;
   token = null;
   state = null;
-  if (t && !globalThis.keygentDemoApi) fetch("/api/lock", { method: "POST", headers: { "X-Keygent-Session": t }, keepalive: true, credentials: "omit" }).catch(() => {});
+  if (t && !globalThis.keygentDemoApi) fetch("/api/lock", { method: "POST", body: "{}", keepalive: true, credentials: "omit",
+    headers: { "Content-Type": "application/json", "X-Keygent-Session": t } }).catch(() => {});
   document.querySelectorAll("dialog").forEach((d) => d.remove());
   $("view").replaceChildren();
   $("nav").replaceChildren();
@@ -133,7 +203,7 @@ function signOut(msg, locked) {
     ? "It locked when you left the tab. Touch the sensor to unlock."
     : "Touch the sensor to open your keygent console.";
   $("signin-btn").textContent = locked ? "Unlock with Touch ID" : "Sign in with Touch ID";
-  $("signin-icon").toggleAttribute("data-locked", !!locked);
+  scene(restState = locked ? "locked" : "idle");
   $("signin-msg").textContent = msg || "";
 }
 
@@ -236,7 +306,7 @@ function overview() {
     ? h("ul", { class: "divide-y" }, ...state.pending.map((g) => h("li", { class: "flex flex-wrap items-center gap-3 px-5 py-3" },
         h("div", { class: "min-w-0 flex-1" },
           h("p", { class: "font-mono text-sm truncate" }, g.rendered.split("\n")[0]),
-          h("p", { class: "text-xs text-muted-foreground truncate" }, `${g.handles.join(", ")} · ${g.cwd} · ${ago(g.created)}`)),
+          h("p", { class: "text-xs text-muted-foreground truncate" }, [g.handles.join(", "), g.cwd, ago(g.created)].filter(Boolean).join(" · "))),
         g.unbound ? badge("unbound", "warning") : badge("bound", "success"),
         h("a", { class: "btn btn-primary btn-sm", href: "#approvals" }, "Review"))))
     : h("p", { class: "px-5 py-6 text-sm text-muted-foreground" }, "Nothing waiting. New requests show up here and in your terminal.");
@@ -281,7 +351,7 @@ function approvals() {
         h("div", { class: "px-5 py-4 border-b flex flex-wrap items-center gap-2" },
           ...g.handles.map((x) => badge(x, "primary")),
           g.unbound ? badge("⚠ runs code keygent can't fully show", "warning") : badge("bound", "success"),
-          h("span", { class: "ml-auto text-xs text-muted-foreground" }, `${g.key.slice(0, 8)} · ${ago(g.created)}`)),
+          h("span", { class: "ml-auto text-xs text-muted-foreground" }, [g.key.slice(0, 8), ago(g.created)].filter(Boolean).join(" · "))),
         h("div", { class: "p-5 space-y-3" },
           h("p", { class: "text-sm text-muted-foreground" }, "in ", h("span", { class: "font-mono text-foreground" }, g.cwd)),
           box,
@@ -441,7 +511,7 @@ function projects() {
       h("div", { class: "flex items-start gap-3" },
         h("div", { class: "size-9 shrink-0 rounded-md bg-accent text-primary grid place-items-center", "aria-hidden": "true" }, "▣"),
         h("div", { class: "min-w-0 flex-1" }, h("p", { class: "font-mono text-sm font-medium truncate" }, p.path),
-          h("p", { class: "text-xs text-muted-foreground" }, `${p.secrets} secret${p.secrets === 1 ? "" : "s"} · trusted ${ago(p.trusted)}`))),
+          h("p", { class: "text-xs text-muted-foreground" }, [p.secrets != null ? `${p.secrets} secret${p.secrets === 1 ? "" : "s"}` : null, `trusted ${ago(p.trusted)}`].filter(Boolean).join(" · ")))),
       h("div", { class: "flex justify-end mt-auto" },
         h("button", { class: "btn btn-outline btn-sm", onclick: (e) => run(e.currentTarget, () => act("untrust", "", { path: p.path }), "Untrusted") }, "Untrust"))))));
 }
@@ -457,7 +527,7 @@ function settings() {
     ? h("ul", { class: "divide-y" }, ...state.passkeys.map((p) => h("li", { class: "flex flex-wrap items-center gap-3 px-5 py-3" },
         h("span", { class: "text-lg", "aria-hidden": "true" }, "⌘"),
         h("div", { class: "min-w-0 flex-1" }, h("p", { class: "text-sm font-medium" }, p.label),
-          h("p", { class: "text-xs text-muted-foreground" }, `added ${ago(p.created)} · last used ${p.lastUsed ? ago(p.lastUsed) : "never"}`)),
+          h("p", { class: "text-xs text-muted-foreground" }, [`added ${ago(p.created)}`, p.lastUsed ? `last used ${ago(p.lastUsed)}` : null].filter(Boolean).join(" · "))),
         p.current ? badge("this browser", "success") : null)))
     : h("p", { class: "px-5 py-6 text-sm text-muted-foreground" }, "No passkeys.");
   return section("Settings", "Console security. Changes need Touch ID and are written to the audit log.",
@@ -585,6 +655,7 @@ $("menu-btn").addEventListener("click", openMenu);
 $("scrim").addEventListener("click", closeMenu);
 $("seal-btn").addEventListener("click", (e) => run(e.currentTarget, async () => { await act("seal", ""); signOut("Vault sealed"); return "Sealed"; }));
 addEventListener("hashchange", render);
+enrollMode();
 document.addEventListener("visibilitychange", () => (document.hidden ? away() : back()));
 addEventListener("blur", away);
 addEventListener("focus", back);

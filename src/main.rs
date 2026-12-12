@@ -13,6 +13,8 @@ mod platform;
 mod policy;
 mod proto;
 mod redact;
+#[cfg(unix)]
+mod ui;
 mod vault;
 
 use std::process::ExitCode;

@@ -179,6 +179,12 @@ impl Conn {
         }
     }
 
+    /// Console calls can wait on a native window (ADR 0034): a longer, still bounded, read timeout.
+    pub fn set_read_timeout(&self, d: Duration) -> Result<()> {
+        self.s.set_read_timeout(Some(d))?;
+        Ok(())
+    }
+
     /// Runs and approval waits can be quiet for a long time: no read timeout.
     pub fn no_read_timeout(&self) -> Result<()> {
         self.s.set_read_timeout(None)?;

@@ -66,6 +66,16 @@ pub mod ty {
     pub const REDACT_EXPOSE: u8 = 63;
     /// `MarkExposed{HANDLE}` (`keygent exposed --mark`, agent-safe): only adds exposure. Reply `OK`.
     pub const MARK_EXPOSED: u8 = 64;
+    /// `UiCall{UI_PATH, UI_SESSION?, UI_BODY, UI_MAC}` (ADR 0034): one console API call relayed by the broker's own
+    /// `keygent __ui` child (class `Ui`). `UI_MAC` = `ui_mac(K_ui, "kg/v1/ui-req", nb, nc, path, session, body)`.
+    /// Reply `UI_REPLY{UI_STATUS, UI_BODY}`.
+    pub const UI_CALL: u8 = 65;
+    pub const UI_REPLY: u8 = 66;
+    /// `UiLaunch{}` (`keygent ui`, agent-safe: it only shows the real console). Reply `OK` + `UI_PORT`.
+    pub const UI_LAUNCH: u8 = 67;
+    /// `PasskeyEnroll{UI_LABEL, PROOF}` (`keygent passkey add`, passphrase proof over the label). Reply `OK` + `UI_PORT`
+    /// + `UI_TICKET`: a one-time enrollment ticket the console page redeems with `navigator.credentials.create`.
+    pub const PASSKEY_ENROLL: u8 = 68;
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -196,7 +196,7 @@ pub fn b64url_encode(data: &[u8]) -> String {
 
 /// Strict unpadded base64url, as browsers encode the challenge: decoding then re-encoding must give the input back,
 /// so there is exactly one accepted spelling of each value.
-fn b64url_decode(s: &[u8]) -> Option<Vec<u8>> {
+pub fn b64url_decode(s: &[u8]) -> Option<Vec<u8>> {
     if s.len() > 256 {
         return None;
     }

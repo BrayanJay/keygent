@@ -2,7 +2,7 @@
 //! (ERRORS.md). Hand-rolled parser (DEPENDENCIES: no `clap`); unknown flags are usage errors, never ignored.
 
 #[cfg(unix)]
-mod client;
+pub(crate) mod client;
 mod cmds;
 mod console;
 #[cfg(unix)]
@@ -31,6 +31,8 @@ mod trust;
 mod uv;
 #[cfg(target_os = "linux")]
 mod uv_linux;
+#[cfg(unix)]
+mod webui;
 
 use crate::error::{Error, Result};
 use std::io::Write;
@@ -321,6 +323,20 @@ fn run(argv: &[String]) -> Result<()> {
             &[("--report", false)],
             "keygent doctor [--report]",
         )?),
+        #[cfg(unix)]
+        "ui" => webui::ui(Args::parse(
+            &rest,
+            &[("--no-open", false)],
+            "keygent ui [--no-open]",
+        )?),
+        #[cfg(unix)]
+        "passkey" => webui::passkey(Args::parse(
+            &rest,
+            &[("--label", true), ("--no-open", false)],
+            "keygent passkey add [--label NAME] | passkey rm <label>",
+        )?),
+        #[cfg(unix)]
+        "__ui" if rest.is_empty() => crate::ui::serve(),
         #[cfg(unix)]
         "exposed" => session::exposed(Args::parse(
             &rest,

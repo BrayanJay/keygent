@@ -9,8 +9,10 @@
 //! - No response carries a value (ADR 0012); logs carry events and numbers only.
 
 pub mod clock;
+mod console;
 pub mod custody;
 mod db;
+mod dialog;
 pub mod endpoint;
 pub mod grant;
 mod http;
@@ -22,13 +24,6 @@ pub mod proxy;
 mod redis;
 pub mod run;
 mod server;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "wired into console sessions in Phase 4 M2; remove this then"
-    )
-)]
 pub mod webauthn;
 
 use crate::crypto::{self, Dek};
@@ -252,6 +247,9 @@ pub struct Shared {
     pub runs: Mutex<Vec<i32>>,
     /// Connection, run, `Redact` and auth-failure limits (SPEC §4.1).
     pub limits: Limits,
+    /// The web console: its `keygent __ui` child, sessions and pending passkey challenges (ADR 0034). Never held
+    /// while waiting on the state lock.
+    pub console: Mutex<console::Console>,
     sealing: AtomicBool,
     /// A seal requested while the state lock is held (`write_vault`). Every later state-lock holder sees it
     /// (`lock_state`) and seals first, so nothing can use the state in between; first reason wins.
@@ -544,6 +542,7 @@ pub fn main() -> ExitCode {
         sealing: AtomicBool::new(false),
         deferred_seal: OnceLock::new(),
         limits: Limits::default(),
+        console: Mutex::new(console::Console::default()),
     });
     // the TTL / idle / wake / signal watchers are what seal the session: no watchers, no session (fail closed)
     if !spawn_watchers(&shared) {

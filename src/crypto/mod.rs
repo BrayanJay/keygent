@@ -252,6 +252,22 @@ pub fn random_hex<const N: usize>() -> Result<String> {
     Ok(hex(&random::<N>()?))
 }
 
+/// Strict lower/upper-case hex of exactly `N` bytes: digits only (no sign, no prefix, no spaces).
+pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let b = s.as_bytes();
+    if b.len() != N.checked_mul(2)? {
+        return None;
+    }
+    let mut out = [0u8; N];
+    let (pairs, _) = b.as_chunks::<2>();
+    for (o, [h, l]) in out.iter_mut().zip(pairs) {
+        let hi = char::from(*h).to_digit(16)?;
+        let lo = char::from(*l).to_digit(16)?;
+        *o = u8::try_from(hi.checked_mul(16)?.checked_add(lo)?).ok()?;
+    }
+    Some(out)
+}
+
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -355,6 +371,18 @@ pub fn hmac(key: &Subkey, data: &[u8]) -> Result<[u8; 32]> {
     let mut m = <HmacSha256 as hmac::KeyInit>::new_from_slice(key.expose())
         .map_err(|_| Error::Internal(6))?;
     m.update(data);
+    Ok(m.finalize().into_bytes().into())
+}
+
+/// The console channel MAC (ADR 0034): `HMAC(K_ui, enc(label ‖ fields…))`. `K_ui` is a random key the broker hands its own
+/// `keygent __ui` child at spawn; it proves each side to the other over the shared socket (not a vault key).
+pub fn ui_mac(key: &[u8; 32], label: &[u8], fields: &[&[u8]]) -> Result<[u8; 32]> {
+    let mut all: Vec<&[u8]> = Vec::with_capacity(fields.len().saturating_add(1));
+    all.push(label);
+    all.extend_from_slice(fields);
+    let mut m =
+        <HmacSha256 as hmac::KeyInit>::new_from_slice(key).map_err(|_| Error::Internal(6))?;
+    m.update(&enc(&all)?);
     Ok(m.finalize().into_bytes().into())
 }
 
