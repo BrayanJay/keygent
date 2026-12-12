@@ -181,6 +181,59 @@ fn helper(shared: &Shared, exe: &PathBuf) -> std::io::Result<Child> {
     c.spawn()
 }
 
+/// Confirm one console action in a passphrase-signed-in session (ADR 0034): the broker's own helper raises the OS
+/// prompt (macOS Touch ID or login password; Linux fingerprint). Only an explicit `y` from our child counts. The id and
+/// key are zero, so the Linux passphrase path (which approves a grant by id) can't approve anything here.
+pub fn confirm(shared: &Shared, text: &str) -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Ok(mut child) = helper(shared, &exe) else {
+        return false;
+    };
+    let line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(200)
+        .collect();
+    let mut stdin = child.stdin.take();
+    if let Some(w) = stdin.as_mut()
+        && w.write_all(
+            format!(
+                "{line}\n{}\n{}\n{}\n",
+                crypto::hex(&[0u8; 16]),
+                crypto::hex(&[0u8; 32]),
+                shared.words
+            )
+            .as_bytes(),
+        )
+        .is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return false;
+    }
+    let (tx, rx) = mpsc::channel();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = std::thread::Builder::new()
+            .stack_size(super::THREAD_STACK)
+            .spawn(move || {
+                let mut b = [0u8; 1];
+                let _ = tx.send(matches!(out.read(&mut b), Ok(1)).then_some(b[0]));
+            });
+    }
+    let answer = rx.recv_timeout(Duration::from_secs(120)).ok().flatten();
+    drop(stdin);
+    if answer.is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    shared
+        .log
+        .event(Level::Info, "console_native_confirm", None);
+    answer == Some(b'y')
+}
+
 /// Raise one prompt. `Some(true)` approved, `Some(false)` denied by the human, `None` no decision.
 fn prompt(shared: &Shared, exe: &PathBuf, ask: &Ask) -> Option<bool> {
     let Ok(mut child) = helper(shared, exe) else {

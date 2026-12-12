@@ -76,6 +76,9 @@ pub mod ty {
     /// `PasskeyEnroll{UI_LABEL, PROOF}` (`keygent passkey add`, passphrase proof over the label). Reply `OK` + `UI_PORT`
     /// + `UI_TICKET`: a one-time enrollment ticket the console page redeems with `navigator.credentials.create`.
     pub const PASSKEY_ENROLL: u8 = 68;
+    /// `UiLogin{UI_LABEL = "console-login", PROOF}` (`keygent ui --login`): a passphrase proof in the terminal mints a
+    /// one-time console sign-in link (the passphrase never enters the browser). Reply `OK` + `UI_PORT` + `UI_TICKET`.
+    pub const UI_LOGIN: u8 = 69;
 }
 
 #[derive(Debug, PartialEq, Eq)]

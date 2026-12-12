@@ -90,6 +90,12 @@ pub enum Action {
     Rotate {
         handle: String,
     },
+    /// Trust a project manifest: the bytes the human was shown are the ones hashed and recorded.
+    Trust {
+        path: String,
+        sha256: [u8; 32],
+        handles: Vec<String>,
+    },
 }
 
 struct Pending {
@@ -98,11 +104,15 @@ struct Pending {
     purpose: Purpose,
     expires: Deadline,
     session: Option<[u8; 32]>,
+    /// A passphrase session: confirmed by a broker-raised OS prompt instead of a passkey assertion.
+    native: bool,
 }
 
 struct Session {
     hash: [u8; 32],
     expires: Deadline,
+    /// Signed in with a passkey (`true`) or with a terminal passphrase link (`false`).
+    passkey: bool,
 }
 
 #[derive(Default)]
@@ -111,6 +121,8 @@ pub struct Console {
     sessions: Vec<Session>,
     pending: Vec<Pending>,
     tickets: Vec<([u8; 16], String, Deadline)>,
+    /// One-time sign-in links minted by `keygent ui --login` (passphrase proof in the terminal).
+    logins: Vec<([u8; 16], Deadline)>,
 }
 
 impl Console {
@@ -120,11 +132,18 @@ impl Console {
         self.sessions.clear();
         self.pending.clear();
         self.tickets.clear();
+        self.logins.clear();
     }
     fn prune(&mut self) {
         self.sessions.retain(|s| !s.expires.expired());
         self.pending.retain(|p| !p.expires.expired());
         self.tickets.retain(|t| !t.2.expired());
+        self.logins.retain(|t| !t.1.expired());
+    }
+    fn is_passkey_session(&self, hash: &[u8; 32]) -> bool {
+        self.sessions
+            .iter()
+            .any(|s| crypto::ct_eq(&s.hash, hash) && s.passkey)
     }
     fn origin(&self) -> Option<String> {
         self.child
@@ -243,6 +262,42 @@ pub fn enroll_ticket(shared: &Arc<Shared>, label: &str) -> Result<(u16, [u8; 16]
     Ok((port, ticket))
 }
 
+/// `keygent ui --login`: the caller already checked the passphrase proof. Returns (port, one-time sign-in ticket).
+/// The passphrase is typed in the terminal, never in the browser (ADR 0034).
+pub fn login_ticket(shared: &Arc<Shared>) -> Result<(u16, [u8; 16])> {
+    let port = launch(shared)?;
+    let ticket: [u8; 16] = crypto::random()?;
+    let mut c = lock(&shared.console);
+    c.prune();
+    if c.logins.len() >= 4 {
+        c.logins.remove(0);
+    }
+    c.logins
+        .push((ticket, Deadline::after(Duration::from_secs(120))));
+    Ok((port, ticket))
+}
+
+fn login_with_ticket(shared: &Shared, body: &Value) -> Reply {
+    let Some(t) = field(body, "ticket")
+        .and_then(unb64)
+        .and_then(|t| <[u8; 16]>::try_from(t).ok())
+    else {
+        return fail(400, "bad ticket");
+    };
+    {
+        let mut c = lock(&shared.console);
+        c.prune();
+        let Some(pos) = c.logins.iter().position(|x| crypto::ct_eq(&x.0, &t)) else {
+            return fail(
+                403,
+                "This sign-in link expired — run 'keygent ui --login' again",
+            );
+        };
+        c.logins.remove(pos); // single use
+    }
+    login(shared, false)
+}
+
 // ── API calls relayed by the child ────────────────────────────────────────
 
 /// What a call produced: an HTTP status and JSON body, and whether to seal after replying.
@@ -305,6 +360,7 @@ pub fn call(shared: &Arc<Shared>, payload: &[u8], nb: &[u8], nc: &[u8]) -> Reply
         "/api/login/finish" => finish(shared, &body, None),
         "/api/enroll/begin" => enroll_begin(shared, &body),
         "/api/enroll/finish" => finish(shared, &body, None),
+        "/api/login/ticket" => login_with_ticket(shared, &body),
         path => {
             let Some(sess) = lock(&shared.console).session_ok(session) else {
                 return fail(401, "signed out");
@@ -380,6 +436,11 @@ fn describe(a: &Action) -> (&'static str, String, String) {
             description,
         } => ("add", handle.clone(), description.clone()),
         Action::Rotate { handle } => ("rotate", handle.clone(), String::new()),
+        Action::Trust { path, sha256, .. } => (
+            "trust",
+            String::new(),
+            format!("{path}:{}", crypto::hex(sha256)),
+        ),
     }
 }
 
@@ -500,8 +561,40 @@ fn parse_action(shared: &Shared, body: &Value) -> Result<Action> {
                 description,
             }
         }
+        "trust" => {
+            // the broker reads the manifest once; the hash of exactly these bytes is what the approval binds
+            let dir = field(params, "path").ok_or(Error::Usage("bad project path"))?;
+            let dir = std::path::Path::new(dir);
+            if !dir.is_absolute() {
+                return Err(Error::Usage("give the project's full path"));
+            }
+            let m = crate::policy::manifest::find(dir).ok_or(Error::NoManifest)?;
+            let entries = m.entries.clone().map_err(Error::BadManifest)?;
+            let path = m.path.to_str().ok_or(Error::NoManifest)?.to_owned();
+            Action::Trust {
+                path,
+                sha256: m.sha256,
+                handles: entries.into_iter().map(|e| e.handle).collect(),
+            }
+        }
         _ => return Err(bad),
     })
+}
+
+/// What the page shows before Touch ID for a trust request: the full manifest text and its hash.
+fn trust_preview(a: &Action) -> Option<Vec<(String, Value)>> {
+    let Action::Trust { path, sha256, .. } = a else {
+        return None;
+    };
+    let bytes = crate::policy::manifest::find(std::path::Path::new(path).parent()?)?.bytes;
+    Some(vec![
+        ("path".into(), Value::str(path)),
+        ("sha256".into(), Value::str(&crypto::hex(sha256))),
+        (
+            "manifest".into(),
+            Value::str(&String::from_utf8_lossy(&bytes)),
+        ),
+    ])
 }
 
 /// Issue a challenge (login, enrollment or action).
@@ -515,10 +608,12 @@ fn begin(shared: &Shared, purpose: Purpose, session: Option<[u8; 32]>) -> Reply 
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
-    if !matches!(purpose, Purpose::Enroll { .. }) && creds.is_empty() {
+    // a passphrase-signed-in session confirms actions with a broker-raised OS prompt, not a passkey
+    let native = session.is_some_and(|s| !lock(&shared.console).is_passkey_session(&s));
+    if !native && !matches!(purpose, Purpose::Enroll { .. }) && creds.is_empty() {
         return fail(
             409,
-            "No passkey yet — run 'keygent passkey add' in your terminal",
+            "No passkey yet — run 'keygent passkey add', or 'keygent ui --login' to use your passphrase",
         );
     }
     let (Ok(id), Ok(nonce)) = (crypto::random::<16>(), crypto::random::<16>()) else {
@@ -543,17 +638,29 @@ fn begin(shared: &Shared, purpose: Purpose, session: Option<[u8; 32]>) -> Reply 
         id,
         challenge,
         purpose: purpose.clone(),
-        expires: Deadline::after(CHALLENGE),
+        expires: Deadline::after(if native {
+            Duration::from_secs(150)
+        } else {
+            CHALLENGE
+        }),
         session,
+        native,
     });
+    drop(c);
     let mut out = vec![
         ("id".into(), b64(&id)),
         ("challenge".into(), b64(&challenge)),
         ("credentials".into(), Value::Arr(creds)),
+        ("native".into(), Value::Bool(native)),
     ];
     if let Purpose::Enroll { label } = &purpose {
         out.push(("user".into(), b64(&nonce)));
         out.push(("label".into(), Value::str(label)));
+    }
+    if let Purpose::Action(a) = &purpose
+        && let Some(p) = trust_preview(a)
+    {
+        out.push(("trust".into(), Value::Obj(p)));
     }
     ok(Value::Obj(out))
 }
@@ -598,6 +705,19 @@ fn finish(shared: &Arc<Shared>, body: &Value, session: Option<[u8; 32]>) -> Repl
     };
     if p.session.is_some() && p.session != session {
         return fail(403, "forbidden");
+    }
+    // passphrase session: the broker's own helper raises the OS prompt (Touch ID / login password / fingerprint)
+    if p.native {
+        let Purpose::Action(a) = &p.purpose else {
+            return fail(403, "forbidden");
+        };
+        let (name, handle, _) = describe(a);
+        let text = format!("keygent console: {name} {handle}");
+        if !super::native::confirm(shared, text.trim_end()) {
+            audit_simple(shared, "console_auth_fail", None);
+            return fail(403, "Not confirmed");
+        }
+        return perform(shared, a);
     }
     let empty = Value::Obj(Vec::new());
     let proof = body.get("proof").unwrap_or(&empty);
@@ -697,7 +817,7 @@ fn finish(shared: &Arc<Shared>, body: &Value, session: Option<[u8; 32]>) -> Repl
                 });
             }
             match &p.purpose {
-                Purpose::Login => login(shared),
+                Purpose::Login => login(shared, true),
                 Purpose::Action(a) => perform(shared, a),
                 Purpose::Enroll { .. } => fail(500, "internal error"),
             }
@@ -724,7 +844,9 @@ fn audit_simple(shared: &Shared, event: &'static str, handle: Option<&str>) {
     });
 }
 
-fn login(shared: &Shared) -> Reply {
+/// Start a session. `passkey`: signed in with a passkey (actions need assertions) or with the terminal passphrase
+/// link (actions need a broker-raised OS prompt).
+fn login(shared: &Shared, passkey: bool) -> Reply {
     let Ok(token) = crypto::random::<32>() else {
         return fail(500, "internal error");
     };
@@ -737,10 +859,25 @@ fn login(shared: &Shared) -> Reply {
         c.sessions.push(Session {
             hash: crypto::sha256(&token),
             expires: Deadline::after(SESSION),
+            passkey,
         });
     }
-    audit_simple(shared, "console_login", None);
-    ok(Value::Obj(vec![("token".into(), b64(&token))]))
+    audit_simple(
+        shared,
+        if passkey {
+            "console_login"
+        } else {
+            "console_login_passphrase"
+        },
+        None,
+    );
+    ok(Value::Obj(vec![
+        ("token".into(), b64(&token)),
+        (
+            "method".into(),
+            Value::str(if passkey { "passkey" } else { "passphrase" }),
+        ),
+    ]))
 }
 
 // ── actions (each already approved by its own assertion) ──────────────────
@@ -825,6 +962,35 @@ fn perform(shared: &Arc<Shared>, a: &Action) -> Reply {
             shared.write_vault(st, &record("edit", Vec::new()), |v| {
                 v.index.security.console_lock_secs = *lock_secs;
                 Ok(Prev::Keep)
+            })
+        })),
+        Action::Trust {
+            path,
+            sha256,
+            handles,
+        } => done(server::with_state(shared, |st| {
+            let mut rec = record("trust", handles.clone());
+            rec.cwd = Some(path.clone());
+            shared.write_vault(st, &rec, |v| {
+                // the manifest must still be exactly what the human approved
+                let now = crate::policy::manifest::find(
+                    std::path::Path::new(path)
+                        .parent()
+                        .ok_or(Error::NoManifest)?,
+                )
+                .ok_or(Error::NoManifest)?;
+                if !crypto::ct_eq(&now.sha256, sha256) {
+                    return Err(Error::Policy(crate::error::PolicyMsg::Changed));
+                }
+                v.index
+                    .trusted_manifests
+                    .retain(|t| &t.canonical_path != path);
+                v.index.trusted_manifests.push(index::TrustRec {
+                    canonical_path: path.clone(),
+                    sha256: *sha256,
+                    trusted_at: crate::vault::now(),
+                });
+                Ok(Prev::Drop)
             })
         })),
         Action::View { handle } => {
@@ -973,7 +1139,9 @@ fn state(shared: &Shared) -> Reply {
         let pending = st
             .grants
             .iter()
-            .filter(|g| g.state == GState::Pending && g.wanted.is_none() && g.host.is_none())
+            // commands, and "allow this secret → this host?" requests from the custody proxy (ADR 0022 C1c); approving
+            // a host request adds the host to the secret for good, so the agent isn't asked again
+            .filter(|g| g.state == GState::Pending && g.wanted.is_none())
             .map(|g| {
                 Value::Obj(vec![
                     ("id".into(), Value::str(&crypto::hex(&g.id))),
@@ -985,6 +1153,10 @@ fn state(shared: &Shared) -> Reply {
                     ("unbound".into(), Value::Bool(g.unbound)),
                     ("cwd".into(), Value::str(&g.cwd.display().to_string())),
                     ("rendered".into(), Value::str(&g.rendered)),
+                    (
+                        "host".into(),
+                        g.host.as_deref().map_or(Value::Null, Value::str),
+                    ),
                 ])
             })
             .collect();
@@ -1048,36 +1220,36 @@ fn audit_tail(shared: &Shared) -> Vec<Value> {
     let mut buf = Vec::new();
     let _ = f.take(TAIL).read_to_end(&mut buf);
     let text = String::from_utf8_lossy(&buf);
+    // separate columns for the console's table; only fields that never carry a value (commands are templates)
+    let s = |v: &Value, k: &str| field(v, k).map_or(Value::Null, Value::str);
     let mut out: Vec<Value> = text
         .lines()
         .rev()
         .filter_map(|l| json::parse(l.as_bytes()))
-        .take(50)
+        .take(200)
         .filter_map(|v| {
-            let event = field(&v, "event")?.to_owned();
-            let summary = field(&v, "cmd")
-                .map(str::to_owned)
-                .or_else(|| field(&v, "host").map(|h| format!("→ {h}")))
-                .or_else(|| field(&v, "cwd").map(str::to_owned))
-                .unwrap_or_else(|| {
-                    [field(&v, "decision"), field(&v, "channel")]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                });
+            field(&v, "event")?;
             Some(Value::Obj(vec![
-                ("event".into(), Value::str(&event)),
-                ("summary".into(), Value::str(&summary)),
+                ("event".into(), s(&v, "event")),
+                ("time".into(), v.get("ts").cloned().unwrap_or(Value::Null)),
                 (
                     "handles".into(),
                     v.get("handles").cloned().unwrap_or(Value::Arr(Vec::new())),
                 ),
-                ("time".into(), v.get("ts").cloned().unwrap_or(Value::Null)),
+                ("cmd".into(), s(&v, "cmd")),
+                ("host".into(), s(&v, "host")),
+                ("cwd".into(), s(&v, "cwd")),
+                ("decision".into(), s(&v, "decision")),
+                ("channel".into(), s(&v, "channel")),
+                ("exit".into(), v.get("exit").cloned().unwrap_or(Value::Null)),
+                (
+                    "requests".into(),
+                    v.get("requests").cloned().unwrap_or(Value::Null),
+                ),
             ]))
         })
         .collect();
-    out.truncate(50);
+    out.truncate(200);
     out
 }
 

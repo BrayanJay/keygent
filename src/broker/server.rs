@@ -188,6 +188,7 @@ fn handle(shared: &Arc<Shared>, mut s: UnixStream) {
         ty::UI_CALL => ui_call(shared, s, &req.payload, &nb, &hello.nonce),
         ty::UI_LAUNCH if msg::expect_empty(&req.payload).is_ok() => ui_launch(shared, &mut s),
         ty::PASSKEY_ENROLL => passkey_enroll(shared, &mut s, &req.payload, &nb, &hello.nonce),
+        ty::UI_LOGIN => ui_login(shared, &mut s, &req.payload, &nb, &hello.nonce),
         ty::SEAL if msg::expect_empty(&req.payload).is_ok() => {
             let _ = frame::write(&mut s, ty::OK, &[]);
             drop(s);
@@ -1069,28 +1070,56 @@ fn ui_launch(shared: &Arc<Shared>, s: &mut UnixStream) {
 /// `keygent passkey add`: a passphrase proof over the label, then a one-time enrollment ticket (an agent can't enroll
 /// its own authenticator without the passphrase, T2).
 fn passkey_enroll(shared: &Arc<Shared>, s: &mut UnixStream, payload: &[u8], nb: &[u8], nc: &[u8]) {
-    let Ok((label, Some(proof))) = msg::decode_enroll(payload) else {
-        return bad_request(s);
-    };
-    let Ok(req) = msg::encode_enroll(&label, None) else {
-        return bad_request(s);
-    };
-    let Some(expected) = with_state(shared, |st| st.vault.auth_proof(nb, nc, &req)) else {
+    let Some(label) = label_with_proof(shared, s, payload, nb, nc) else {
         return;
     };
+    reply_ticket(s, super::console::enroll_ticket(shared, &label));
+}
+
+/// `keygent ui --login`: a passphrase proof in the terminal, then a one-time sign-in link for the console.
+fn ui_login(shared: &Arc<Shared>, s: &mut UnixStream, payload: &[u8], nb: &[u8], nc: &[u8]) {
+    match label_with_proof(shared, s, payload, nb, nc) {
+        Some(l) if l == "console-login" => reply_ticket(s, super::console::login_ticket(shared)),
+        Some(_) => bad_request(s),
+        None => {}
+    }
+}
+
+/// Decode `{UI_LABEL, PROOF}` and check the passphrase proof over the label (replies itself on failure).
+fn label_with_proof(
+    shared: &Shared,
+    s: &mut UnixStream,
+    payload: &[u8],
+    nb: &[u8],
+    nc: &[u8],
+) -> Option<String> {
+    let Ok((label, Some(proof))) = msg::decode_enroll(payload) else {
+        bad_request(s);
+        return None;
+    };
+    let Ok(req) = msg::encode_enroll(&label, None) else {
+        bad_request(s);
+        return None;
+    };
+    let expected = with_state(shared, |st| st.vault.auth_proof(nb, nc, &req))?;
     if !expected.is_ok_and(|e| crypto::verify_proof(&e, &proof)) {
         shared.log.event(Level::Warn, "auth_failed", None);
         let _ = with_state(shared, |st| {
             st.audit(&shared.dirs, &crate::vault::audit::Record::new("auth_fail"))
         });
         std::thread::sleep(std::time::Duration::from_secs(1));
-        return send_err(
+        send_err(
             s,
             code::NEEDS_AUTH,
             "keygent: this needs your passphrase — run it in your own terminal",
         );
+        return None;
     }
-    match super::console::enroll_ticket(shared, &label) {
+    Some(label)
+}
+
+fn reply_ticket(s: &mut UnixStream, r: Result<(u16, [u8; 16]), Error>) {
+    match r {
         Ok((port, ticket)) => match msg::encode_launched(u32::from(port), Some(&ticket)) {
             Ok(p) => {
                 let _ = frame::write(s, ty::OK, &p);

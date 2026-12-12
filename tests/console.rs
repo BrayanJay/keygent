@@ -379,6 +379,136 @@ fn console_refuses_forgeries() {
     );
 }
 
+/// `keygent ui --login`: the passphrase is typed in the terminal, the browser gets a one-time link; in that session
+/// every action is confirmed by the broker-raised OS prompt (scripted here through `test-uv`).
+#[test]
+fn passphrase_login_link_and_os_confirmed_actions() {
+    let (root, _canary, _) = run_setup();
+    // a wrong passphrase gets no link
+    let (code, _, err) = run(&root, &["ui", "--login", "--no-open"], &["no", "no", "no"]);
+    assert_ne!(code, 0);
+    assert!(!err.contains("#login="), "{err}");
+    let (code, _, err) = run(&root, &["ui", "--login", "--no-open"], &[PASS]);
+    assert_eq!(code, 0, "{err}");
+    let url = err
+        .lines()
+        .find_map(|l| l.strip_prefix("keygent: console at "))
+        .expect("url")
+        .to_owned();
+    let port: u16 = url
+        .trim_start_matches("http://localhost:")
+        .split('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let ticket = url.split("#login=").nth(1).unwrap().to_owned();
+    let http = Http { port };
+    let (st, b) = http.post(
+        "/api/login/ticket",
+        &format!(r#"{{"ticket":"{ticket}"}}"#),
+        None,
+    );
+    assert_eq!(st, 200, "{b}");
+    assert!(b.contains(r#""method":"passphrase""#), "{b}");
+    let token = jget(&b, "token");
+    // single use
+    let (st, _) = http.post(
+        "/api/login/ticket",
+        &format!(r#"{{"ticket":"{ticket}"}}"#),
+        None,
+    );
+    assert_eq!(st, 403);
+
+    // actions need the OS prompt: refused → nothing happens
+    std::fs::write(root.0.join("test-uv"), "n").unwrap();
+    let (st, b) = http.post(
+        "/api/action/begin",
+        r#"{"action":"rm","handle":"svc/key"}"#,
+        Some(&token),
+    );
+    assert_eq!(st, 200, "{b}");
+    assert!(b.contains(r#""native":true"#), "{b}");
+    let (st, _) = http.post(
+        "/api/action/finish",
+        &format!(r#"{{"id":"{}"}}"#, jget(&b, "id")),
+        Some(&token),
+    );
+    assert_eq!(st, 403);
+    let host = format!("localhost:{}", http.port);
+    let (_, state) = http.raw("GET", "/api/state", "", Some(&token), &host, &http.origin());
+    assert!(
+        state.contains("svc/key"),
+        "not deleted without the OS prompt"
+    );
+    // approved → done
+    std::fs::write(root.0.join("test-uv"), "y").unwrap();
+    let (_, b) = http.post(
+        "/api/action/begin",
+        r#"{"action":"rm","handle":"svc/key"}"#,
+        Some(&token),
+    );
+    let (st, b2) = http.post(
+        "/api/action/finish",
+        &format!(r#"{{"id":"{}"}}"#, jget(&b, "id")),
+        Some(&token),
+    );
+    assert_eq!(st, 200, "{b2}");
+    let (_, state) = http.raw("GET", "/api/state", "", Some(&token), &host, &http.origin());
+    assert!(state.starts_with(r#"{"handles":[]"#), "{state}");
+    let seen = std::fs::read_to_string(root.0.join("test-uv-seen")).unwrap_or_default();
+    assert!(seen.contains("keygent console: rm svc/key"), "{seen}");
+}
+
+/// Trust a project from the console: the broker shows the manifest, and the approval binds the hash of those bytes.
+#[test]
+fn trust_a_project_from_the_console() {
+    let (root, _canary, proj) = run_setup();
+    std::fs::write(
+        proj.join(".keygent.toml"),
+        "version = 1\n\n[secrets]\n\"svc/key\" = { env = \"SVC_KEY\" }\n",
+    )
+    .unwrap();
+    let a = Authn::new(7);
+    let http = enroll(&root, &a);
+    let token = login(&http, &a);
+    let body = format!(
+        r#"{{"action":"trust","handle":"","params":{{"path":"{}"}}}}"#,
+        proj.display()
+    );
+    let (st, b) = http.post("/api/action/begin", &body, Some(&token));
+    assert_eq!(st, 200, "{b}");
+    assert!(
+        b.contains("SVC_KEY") && b.contains(r#""sha256":""#),
+        "the page gets the manifest to show: {b}"
+    );
+    // the file changes after the human saw it: the approval no longer matches
+    std::fs::write(
+        proj.join(".keygent.toml"),
+        "version = 1\n\n[secrets]\n\"svc/key\" = { env = \"OTHER_NAME\" }\n",
+    )
+    .unwrap();
+    let proof = a.assert(&jget(&b, "challenge"), &http.origin());
+    let (st, _) = http.post(
+        "/api/action/finish",
+        &format!(r#"{{"id":"{}","proof":{proof}}}"#, jget(&b, "id")),
+        Some(&token),
+    );
+    assert_ne!(st, 200, "changed manifest must not be trusted");
+    // unchanged → trusted
+    let (_, b) = http.post("/api/action/begin", &body, Some(&token));
+    let proof = a.assert(&jget(&b, "challenge"), &http.origin());
+    let (st, b2) = http.post(
+        "/api/action/finish",
+        &format!(r#"{{"id":"{}","proof":{proof}}}"#, jget(&b, "id")),
+        Some(&token),
+    );
+    assert_eq!(st, 200, "{b2}");
+    let host = format!("localhost:{}", http.port);
+    let (_, state) = http.raw("GET", "/api/state", "", Some(&token), &host, &http.origin());
+    assert!(state.contains(".keygent.toml"), "{state}");
+}
+
 /// Without the passphrase, an agent can't get an enrollment link (it could otherwise enroll its own authenticator).
 #[test]
 fn passkey_enrollment_needs_the_passphrase() {

@@ -74,6 +74,7 @@ fn sessions_expire_and_only_match_their_hash() {
     c.sessions.push(Session {
         hash: crypto::sha256(&tok),
         expires: Deadline::after(Duration::from_secs(60)),
+        passkey: true,
     });
     assert!(c.session_ok(Some(&tok)).is_some());
     assert!(c.session_ok(Some(&[8u8; 32])).is_none());
@@ -81,4 +82,21 @@ fn sessions_expire_and_only_match_their_hash() {
     c.sessions[0].expires = Deadline::after(Duration::ZERO);
     std::thread::sleep(Duration::from_millis(5));
     assert!(c.session_ok(Some(&tok)).is_none());
+}
+
+/// A passphrase-signed-in session is never treated as a passkey session (its actions need the OS prompt).
+#[test]
+fn session_kind_is_kept() {
+    let mut c = Console::default();
+    let (pk, pp) = ([1u8; 32], [2u8; 32]);
+    for (t, passkey) in [(pk, true), (pp, false)] {
+        c.sessions.push(Session {
+            hash: crypto::sha256(&t),
+            expires: Deadline::after(Duration::from_secs(60)),
+            passkey,
+        });
+    }
+    assert!(c.is_passkey_session(&crypto::sha256(&pk)));
+    assert!(!c.is_passkey_session(&crypto::sha256(&pp)));
+    assert!(!c.is_passkey_session(&crypto::sha256(&[3u8; 32])));
 }

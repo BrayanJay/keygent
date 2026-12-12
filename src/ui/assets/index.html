@@ -25,14 +25,15 @@
       <button id="signin-icon" class="auth-scene mx-auto block w-full max-w-[19rem] cursor-pointer rounded-2xl" data-state="idle" aria-label="Sign in with Touch ID">
         <svg viewBox="0 0 300 120" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle class="halo" cx="60" cy="60" r="54"/>
-          <g class="fp" transform="translate(16 16) scale(1.375)" stroke-width="2.4">
-            <path d="M14 22c4-7 10.5-11 18-11s14 4 18 11"/>
-            <path d="M10 33c0-3 .6-5.6 1.7-8"/>
-            <path d="M18 50c-2.6-4.4-4-9.3-4-14.6C14 25.2 22 17 32 17s18 8.2 18 18.4c0 2.4-.3 4.7-.9 6.9"/>
-            <path d="M25 54c-3.7-5-5.7-11-5.7-17.4C19.3 29.6 25 24 32 24s12.7 5.6 12.7 12.6c0 1.6-1.3 2.9-2.9 2.9s-2.9-1.3-2.9-2.9c0-3.9-3.1-7-6.9-7s-6.9 3.1-6.9 7c0 6.2 2.2 12 6 16.6"/>
-            <path d="M32 36.6c0 7.3 3.3 13.8 8.7 18"/>
-            <path d="M38.6 44.5c1.3 3.4 3.4 6.4 6.2 8.7"/>
-            <path d="M48.6 48.5c.9-1.9 1.5-3.9 1.8-6"/>
+          <!-- evenly spaced nested ridges, centered on (32, 32) -->
+          <g class="fp" transform="translate(16 16) scale(1.375)" stroke-width="2.6">
+            <path d="M11 26a21 21 0 0 1 42 0"/>
+            <path d="M14 44V32a18 18 0 0 1 36 0v6"/>
+            <path d="M20 50V33a12 12 0 0 1 24 0v12"/>
+            <path d="M26 54V34a6 6 0 0 1 12 0v16"/>
+            <path d="M32 35v21"/>
+            <path d="M50 46v4"/>
+            <path d="M44 51v3"/>
           </g>
           <rect class="scanbar" x="22" y="18" width="76" height="3" rx="1.5"/>
           <path class="track" d="M122 60H196"/>
@@ -55,6 +56,16 @@
 
       <button id="signin-btn" class="btn btn-primary w-full mt-7 h-11 text-[15px]">Sign in with Touch ID</button>
       <p id="signin-msg" class="mt-3 text-sm text-destructive min-h-5" role="alert"></p>
+      <button id="pass-link" class="text-sm text-primary hover:underline cursor-pointer">Use your passphrase instead</button>
+      <!-- the passphrase is typed in the terminal, never in this page; the terminal opens a one-time sign-in link -->
+      <div id="pass-panel" class="hidden mt-4 rounded-lg border bg-muted/50 p-4 text-left text-sm space-y-3">
+        <p>Your passphrase is never typed in the browser. Run this in your terminal, type it there, and this page signs you in:</p>
+        <div class="flex items-center gap-2 rounded-md bg-background border px-3 py-2">
+          <code class="font-mono text-[13px] flex-1">keygent ui --login</code>
+          <button id="pass-copy" class="btn btn-outline btn-sm">Copy</button>
+        </div>
+        <p class="text-xs text-muted-foreground">Each change you make is then confirmed by your computer's own prompt (Touch ID or your login password).</p>
+      </div>
 
       <div class="mt-2 pt-5 border-t flex items-start gap-3 text-left">
         <svg class="size-5 shrink-0 text-success mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -86,8 +97,8 @@
       <button id="menu-btn" class="btn btn-ghost btn-sm lg:hidden" aria-label="Open menu">☰</button>
       <h1 id="title" class="font-semibold tracking-tight truncate"></h1>
       <div class="ml-auto flex items-center gap-2">
-        <span id="status" class="badge badge-success"><span class="dot bg-success"></span><span id="status-text">Unsealed</span></span>
-        <button id="seal-btn" class="btn btn-outline btn-sm">Seal</button>
+        <span id="status" class="hidden sm:inline-flex badge badge-success"><span class="dot bg-success animate-pulse"></span><span id="status-text">Unsealed</span></span>
+        <button id="seal-btn" class="btn btn-danger btn-sm" title="Lock the vault now: keys are wiped from memory">Seal vault</button>
       </div>
     </header>
     <main id="view" class="flex-1 w-full p-4 sm:p-6 xl:p-8 max-w-[2000px]"></main>

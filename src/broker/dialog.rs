@@ -193,11 +193,58 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Linux: a `pinentry` window from a fixed, ownership-checked path (the same one the approval dialog uses, ADR 0025),
+/// in the desktop session the broker was unsealed from. The value goes over pinentry's stdin/stdout, never argv.
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{Error, Result, Secret, Shared, Slot};
+    use crate::cli::uv_linux;
+
+    const NO_DESKTOP: &str =
+        "no desktop dialog available here — use 'keygent add' / 'keygent reveal' in the terminal";
+
+    pub fn show(shared: &Shared, handle: &str, value: Secret) -> Result<()> {
+        let slot = Slot::take()?;
+        let text = zeroize::Zeroizing::new(format!(
+            "Value of {handle}:\n\n{}",
+            std::str::from_utf8(value.expose()).map_err(|_| Error::Usage(
+                "this value isn't plain text — use 'keygent reveal' in the terminal"
+            ))?
+        ));
+        drop(value);
+        if shared.gui_env.is_empty() {
+            return Err(Error::Usage(NO_DESKTOP));
+        }
+        let env = shared.gui_env.clone();
+        let words = shared.words.clone();
+        // the window stays up until closed; free the slot then
+        std::thread::spawn(move || {
+            let _slot = slot;
+            uv_linux::console_show(&env, &text, &words);
+        });
+        Ok(())
+    }
+
+    pub fn ask(shared: &Shared, handle: &str, rotate: bool) -> Result<Secret> {
+        let _slot = Slot::take()?;
+        if shared.gui_env.is_empty() {
+            return Err(Error::Usage(NO_DESKTOP));
+        }
+        let prompt = if rotate {
+            format!("New value for {handle} (the old one can be restored for 24 h)")
+        } else {
+            format!("Value for {handle}")
+        };
+        uv_linux::console_ask(&shared.gui_env, &prompt, &shared.words).ok_or(Error::Cancelled)
+    }
+}
+
+/// Windows and other systems: the platform layer isn't built yet (ADR 0010); terminal commands only.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod imp {
     use super::{Error, Result, Secret, Shared};
 
-    const MSG: &str = "native value windows are macOS-only for now — use 'keygent add' / 'keygent reveal' in the terminal";
+    const MSG: &str = "native value windows aren't available on this system yet — use 'keygent add' / 'keygent reveal'";
 
     pub fn show(_: &Shared, _: &str, _: Secret) -> Result<()> {
         Err(Error::Usage(MSG))

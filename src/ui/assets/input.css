@@ -89,6 +89,11 @@
   .code { @apply font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-all; }
   .dot { @apply inline-block size-2 rounded-full; }
 
+  /* Overview hero: a soft success-to-violet wash */
+  .hero-bg { background: linear-gradient(120deg, color-mix(in oklch, var(--success) 10%, transparent), transparent 45%),
+                         linear-gradient(300deg, color-mix(in oklch, var(--primary) 12%, transparent), transparent 55%); }
+  .ttl-bar { transition: width .6s ease; }
+
   /* Sign-in / lock screen */
   .signin-bg { background: radial-gradient(60rem 40rem at 50% -10%, color-mix(in oklch, var(--primary) 18%, transparent), transparent 70%), var(--background); }
 }

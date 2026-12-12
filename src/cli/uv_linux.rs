@@ -424,6 +424,55 @@ fn prove(d: &platform::Dirs, pin: &Secret, req: &Request<'_>) -> crate::error::R
     send_approval(d, v, &req.id, &req.key, false, true)
 }
 
+// ── web console value windows (ADR 0034), called by the broker on Linux ────
+
+/// Ask for a secret value in a pinentry window (hidden field) from a fixed, ownership-checked path. `None` when
+/// cancelled or no trusted pinentry exists. The value comes back over pinentry's stdout pipe, never argv.
+pub(crate) fn console_ask(env: &[(String, String)], prompt: &str, words: &str) -> Option<Secret> {
+    let b = bins()?;
+    let mut p = Pinentry::start(&b.pinentry, env)?;
+    let r = (|| {
+        p.set("SETTITLE keygent")?;
+        p.set(&format!("SETDESC {}", assuan(&with_words(prompt, words))))?;
+        p.set("SETPROMPT Value:")?;
+        p.set("SETOK _Save")?;
+        p.set("SETCANCEL _Cancel")?;
+        match p.cmd("GETPIN")? {
+            Reply::Ok(Some(v)) => Some(v),
+            _ => None,
+        }
+    })();
+    let _ = p.cmd("BYE");
+    r
+}
+
+/// Show a secret value in a pinentry message window. The text travels over pinentry's stdin (Assuan), never argv.
+pub(crate) fn console_show(env: &[(String, String)], text: &str, words: &str) -> bool {
+    let Some(b) = bins() else { return false };
+    let Some(mut p) = Pinentry::start(&b.pinentry, env) else {
+        return false;
+    };
+    let ok = (|| {
+        p.set("SETTITLE keygent")?;
+        p.set(&format!("SETDESC {}", assuan(&with_words(text, words))))?;
+        p.set("SETOK _Close")?;
+        p.set("MESSAGE")
+    })()
+    .is_some();
+    let _ = p.cmd("BYE");
+    ok
+}
+
+fn with_words(text: &str, words: &str) -> String {
+    if words.is_empty() {
+        text.to_owned()
+    } else {
+        format!(
+            "{text}\n\nSession words: {words}\nCancel if they don't match the ones in your terminal."
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

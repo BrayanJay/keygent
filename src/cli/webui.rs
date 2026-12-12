@@ -45,12 +45,41 @@ fn open_browser(url: &str, no_open: bool) {
 }
 
 pub fn ui(a: Args) -> Result<()> {
+    if a.has("--login") {
+        // sign in with the passphrase: typed here, in the terminal; the browser only gets a one-time link
+        let (port, ticket) = ticket_with_passphrase("console-login", ty::UI_LOGIN)?;
+        say("keygent: signing you in — the link works once, for 2 minutes");
+        open_browser(
+            &format!("http://localhost:{port}/#login={}", b64url_encode(&ticket)),
+            a.has("--no-open"),
+        );
+        return Ok(());
+    }
     let d = platform::dirs()?;
     let mut c = super::client::connect(&d, Class::Run)?;
     let f = c.request(ty::UI_LAUNCH, &[])?;
     let (port, _) = msg::decode_launched(&f.payload).map_err(|_| Error::Broker(0))?;
     open_browser(&format!("http://localhost:{port}/"), a.has("--no-open"));
     Ok(())
+}
+
+/// Ask for the passphrase, prove it to the broker over `label`, and get back (port, one-time ticket).
+fn ticket_with_passphrase(label: &str, frame_ty: u8) -> Result<(u16, [u8; 16])> {
+    let d = platform::dirs()?;
+    let l = vault::lock(&d)?;
+    let mut con = Console::open()?;
+    let v = unlock(&mut con, &d, &l)?;
+    drop(l);
+    let mut c = super::client::connect(&d, Class::Auth)?;
+    c.verify_broker(&v.broker_proof(&c.nc, &c.welcome.nonce)?)?;
+    let req = msg::encode_enroll(label, None).map_err(|_| Error::Usage("label too long"))?;
+    let proof = v.auth_proof(&c.welcome.nonce, &c.nc, &req)?;
+    drop(v);
+    let payload = msg::encode_enroll(label, Some(&proof)).map_err(|_| Error::Internal(180))?;
+    let f = c.request(frame_ty, &payload)?;
+    let (port, ticket) = msg::decode_launched(&f.payload).map_err(|_| Error::Broker(0))?;
+    let port = u16::try_from(port).map_err(|_| Error::Broker(0))?;
+    Ok((port, ticket.ok_or(Error::Broker(0))?))
 }
 
 pub fn passkey(a: Args) -> Result<()> {
@@ -65,22 +94,11 @@ pub fn passkey(a: Args) -> Result<()> {
 
 fn add(a: &Args) -> Result<()> {
     let label = a.value("--label").unwrap_or("Touch ID").to_owned();
-    let d = platform::dirs()?;
-    let l = vault::lock(&d)?;
-    let mut con = Console::open()?;
-    let v = unlock(&mut con, &d, &l)?;
-    drop(l);
-    let mut c = super::client::connect(&d, Class::Auth)?;
-    c.verify_broker(&v.broker_proof(&c.nc, &c.welcome.nonce)?)?;
-    let req =
-        msg::encode_enroll(&label, None).map_err(|_| Error::Usage("passkey label too long"))?;
-    let proof = v.auth_proof(&c.welcome.nonce, &c.nc, &req)?;
-    drop(v);
-    let payload = msg::encode_enroll(&label, Some(&proof)).map_err(|_| Error::Internal(180))?;
-    let f = c.request(ty::PASSKEY_ENROLL, &payload)?;
-    let (port, ticket) = msg::decode_launched(&f.payload).map_err(|_| Error::Broker(0))?;
-    let ticket = ticket.ok_or(Error::Broker(0))?;
-    con.say("keygent: finish in your browser — the link works once, for 5 minutes");
+    if label == "console-login" {
+        return Err(Error::Usage("pick another passkey label"));
+    }
+    let (port, ticket) = ticket_with_passphrase(&label, ty::PASSKEY_ENROLL)?;
+    say("keygent: finish in your browser — the link works once, for 5 minutes");
     open_browser(
         &format!("http://localhost:{port}/#enroll={}", b64url_encode(&ticket)),
         a.has("--no-open"),
