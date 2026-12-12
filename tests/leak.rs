@@ -311,16 +311,16 @@ for ch in os.environ["X"]:
         tier: "T2",
         body: r#"printf '%s\n' "$X" | rev"#,
         needs: &["rev"],
-        known_gap: Some(
-            "THREATS gap 8: an approved command can transform the value (here: reversed)",
-        ),
+        // closed in v0.2.0 by the fragment stage (src/redact/fragment.rs)
+        known_gap: None,
     },
     Case {
         name: "split across stdout and stderr",
         tier: "T2",
         body: r#"printf %s "$X" | cut -c1-20; printf %s "$X" | cut -c21- >&2"#,
         needs: &["cut"],
-        known_gap: Some("THREATS gap 8: halves on different streams are never one match"),
+        // closed in v0.2.0: each half is a fragment of the value on its own
+        known_gap: None,
     },
 ];
 
@@ -367,6 +367,19 @@ fn adversarial_commands_never_show_the_value() {
             .or_else(|| leaked_form(&out, &l1).map(|f| format!("pem line 1 {f}")))
             .or_else(|| leaked_form(&out, &l2).map(|f| format!("pem line 2 {f}")));
         let shown = String::from_utf8_lossy(&out);
+        // v0.2.0: no 8-byte slice of a value's random part, forwards or reversed, in any output
+        for v in [&c, &l1, &l2] {
+            let r = v.strip_prefix("KEYGENT_CANARY_").unwrap().as_bytes();
+            for w in r.windows(8) {
+                let back: Vec<u8> = w.iter().rev().copied().collect();
+                assert!(
+                    !contains(&out, w) && !contains(&out, &back),
+                    "[{}] {:?} leaked an 8-byte slice: {shown}",
+                    case.tier,
+                    case.name
+                );
+            }
+        }
         match case.known_gap {
             None => assert!(
                 hit.is_none(),
