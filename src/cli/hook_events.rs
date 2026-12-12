@@ -2,10 +2,11 @@
 //! first and hand only a safe payload to the hooks chained behind them (ADR 0002): observers such as lean-ctx's
 //! `observe` never see a raw secret that keygent could catch.
 //!
-//! - **prompt:** the prompt is checked against every vault value (broker `Redact`) and the generic key detectors.
-//!   A hit blocks it before the model sees it (`decision: block` + `suppressOriginalPrompt`), and the chained hooks
-//!   are **not called**. Claude Code may still keep the text in local history, so the message says to rotate it.
-//!   A prompt starting with `!!` is the human's explicit override (the agent can't type prompts).
+//! - **prompt:** **never blocked** (owner decision, v0.1.2): what the human types is theirs to send. keygent protects
+//!   what the *agent* runs and reads, not the human's own prompts. The prompt is still checked against every vault value
+//!   (broker `RedactExpose`), so a stored value typed into a prompt marks that handle `exposed` (rotate it if that
+//!   matters), and a hit adds one line of context telling the agent to use `{{keygent:<handle>}}` instead of the raw
+//!   value. If the check itself fails, the prompt still goes through. A prompt starting with `!!` skips the check.
 //! - **post:** every string inside `tool_response` is redacted the same way. Only string values change, so the
 //!   replacement has exactly the tool's own shape, which is what Claude Code validates (`updatedToolOutput`, verified
 //!   on 2.1.332 for Bash and Read). Chained hooks get the redacted response.
@@ -29,7 +30,9 @@ use crate::proto::msg::{self, Class};
 /// Largest piece sent to the broker in one `Redact` (its limit is 1 MiB).
 const CHUNK: usize = 768 * 1024;
 
-const BLOCK_REASON: &str = "keygent: looks like a secret, NOT sent. Rotate it, then store it with 'keygent add <name>' in your terminal";
+/// Context for the agent when a prompt contains a secret-looking value (the prompt itself is never blocked).
+const PROMPT_NOTE: &str = "keygent: this prompt contains a secret value. Never repeat it in commands, files or output; \
+                           refer to stored secrets as {{keygent:<handle>}} (names: keygent ls).";
 
 /// Shown in place of a string keygent could not check although the vault is unsealed (fail closed).
 const WITHHELD: &str =
@@ -146,31 +149,18 @@ fn scrub(v: &mut Value, s: &mut Scanner) -> u64 {
     }
 }
 
-fn block_prompt() -> Value {
-    Value::Obj(vec![
-        ("decision".into(), Value::str("block")),
-        ("reason".into(), Value::str(BLOCK_REASON)),
-        (
-            "hookSpecificOutput".into(),
-            Value::Obj(vec![
-                ("hookEventName".into(), Value::str("UserPromptSubmit")),
-                ("suppressOriginalPrompt".into(), Value::Bool(true)),
-            ]),
-        ),
-    ])
-}
-
-/// The prompt step: block on a hit (chained hooks never run), else run the chain on the original payload.
+/// The prompt step: keygent never blocks the prompt; on a hit it adds one line of context for the agent. Then the chain
+/// runs on the original payload (a chained hook may still block on its own terms).
 fn compose_prompt(
     input: &Value,
     hits: u64,
     chain: &[Chained],
     run: &mut dyn FnMut(&Value, &str) -> Option<Ran>,
 ) -> Out {
-    if hits > 0 {
-        return Out::Json(Some(block_prompt()));
-    }
     let mut context: Vec<String> = Vec::new();
+    if hits > 0 {
+        context.push(PROMPT_NOTE.to_owned());
+    }
     let mut extra: Vec<(String, Value)> = Vec::new();
     for c in chain {
         match step(&c.hook, input, run) {
@@ -279,8 +269,8 @@ fn finish(
 pub fn prompt(chain: &[String]) -> crate::error::Result<()> {
     let chain = parse_chain(chain)?;
     let Some(input) = read_input()? else {
-        // unreadable input can't be checked: block (this hook fails closed, SPEC §5.10.1)
-        return emit(Out::Json(Some(block_prompt())));
+        // unreadable input can't be checked; prompts are never blocked, so it goes through unchanged
+        return Ok(());
     };
     let text = input
         .get("prompt")

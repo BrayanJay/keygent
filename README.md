@@ -49,8 +49,8 @@ prints is redacted before the agent reads it.
 - 🧹 **Streaming redactor.** Catches raw, base64 (std/url, every alignment), hex, percent-encoded and JSON-escaped
   forms, including matches split across output chunks. Also flags unknown key-shaped tokens (AWS, GitHub,
   Stripe, JWT, PEM).
-- 🛡️ **Guardrails.** Blocks `env`/`printenv` dumps, reads of `.env` or the vault, pasted secrets in prompts, and
-  secret values written into source files.
+- 🛡️ **Guardrails.** Blocks `env`/`printenv` dumps, reads of `.env` or the vault, and secret values
+  written into source files. Your own prompts are never blocked.
 - ✋ **Approvals the agent can't fake.** By default, every use of a secret needs your OK through Touch ID (macOS),
   your passkey, or `keygent approve` in your own terminal. keygent checks the approval itself, so an agent can't click
   through it or forge it.
@@ -359,9 +359,9 @@ keygent doctor                        # (planned) verify hooks, version support,
 **Built today:** four hooks.
 
 - `PreToolUse` · Bash (below).
-- `UserPromptSubmit`: a prompt containing one of your secrets, or anything shaped like a provider key, is blocked
-  before the model sees it. This works even while the vault is sealed, for key shapes. Start a prompt with `!!` to
-  send it anyway.
+- `UserPromptSubmit`: **your prompts are never blocked.** What you type is yours to send. keygent protects what the
+  agent runs and reads. If a prompt contains one of your stored secrets, that secret is marked **exposed** (rotate it if
+  that matters), and Claude gets a one-line reminder to use `{{keygent:<handle>}}` instead of the raw value.
 - `PreToolUse` · file and MCP tools: the agent can't read `.env` files, the vault, Claude Code's transcripts or SSH/AWS
   keys. That includes reads through symlinks, `..`, project-wide Grep, and MCP tools. `integrate` also adds matching
   `permissions.deny` rules, which Claude Code enforces itself in every mode and which `--remove` takes out again.
@@ -371,9 +371,9 @@ keygent doctor                        # (planned) verify hooks, version support,
   output's exact shape.
 
 Verified live on Claude Code 2.1.332: a Read of a file holding a secret showed the model `‹keygent:handle›`, and the
-secret was absent from the session transcript ([ADR 0026](docs/adr/0026-prompt-and-post-hooks.md)). The prompt hook
-fails closed, so if the keygent binary goes missing, run `keygent integrate claude --remove` (or reinstall keygent)
-before your prompts work again.
+secret was absent from the session transcript ([ADR 0026](docs/adr/0026-prompt-and-post-hooks.md)). If the keygent
+binary goes missing, your prompts still go through. Run `keygent integrate claude --remove` (or reinstall keygent) to
+tidy up the hooks.
 
 The Bash hook: when the agent writes a command with `{{keygent:…}}`, the hook hands it to the
 broker and rewrites it to `keygent run --grant <id>`; everything else passes untouched (zero tokens). Custody keys run with no
@@ -390,7 +390,7 @@ The full Phase 3 set (the rows not listed as built above are planned):
 
 | Hook | What it does |
 |---|---|
-| `UserPromptSubmit` | Blocks prompts that contain a secret, so it never reaches the model, and tells you to `keygent add` it instead. Claude Code may still keep the text in its local history, so a known secret is marked exposed and you're asked to rotate it. Prefix `!!` to send anyway (also marked exposed). |
+| `UserPromptSubmit` | Never blocks a prompt. If it contains one of your stored secrets, that secret is marked exposed, and Claude gets a one-line reminder to use `{{keygent:<handle>}}` instead of the raw value. |
 | `PreToolUse` · Bash / PowerShell | Wraps commands that use placeholders or manifest handles in `keygent run --`, triggers the approval prompt when needed, and blocks env dumps. |
 | `PreToolUse` · Write/Edit | Blocks writing a secret value into a file, and blocks edits to keygent's manifest, your agent settings and shell startup files. |
 | `PreToolUse` · Read/Grep/Glob | Blocks reads of the vault, `.env*` and key files. |
