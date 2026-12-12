@@ -492,6 +492,10 @@ pub fn add(a: Args) -> Result<()> {
     let mut rec = index::new_handle(&h, &env, &desc, v.index.security.default_mode, now);
     // custody swaps a plain token in headers; a value with line breaks or control bytes (PEM, JSON key) uses approval
     rec.custody = !a.has("--no-custody") && !value.expose().iter().any(|&c| c < 0x20 || c == 0x7f);
+    // a custody token only ever reaches commands as a dummy, so it starts prompt-free; the mode is honored (v0.2.0)
+    if rec.custody && rec.mode == Mode::Approve {
+        rec.mode = Mode::Allow;
+    }
     v.index.handles.push(rec);
     v.put_entry(&h, 1, &value)?;
     drop(value);

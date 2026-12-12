@@ -544,14 +544,19 @@ pub fn build(
             b.handle.clone(),
         )));
     }
-    // custody handles reach the child only as dummies, so a command using nothing else needs no per-command approval
-    // (ADR 0022); a capture always needs approval: it writes a new secret into the vault (ADR 0015 §5, review fix)
+    // custody handles reach the child only as dummies (ADR 0022). The mode is honored (owner decision, v0.2.0): only
+    // custody handles in `allow` mode run without a per-command approval; `approve`/`confirm` prompt like any secret.
+    // A capture always needs approval: it writes a new secret into the vault (ADR 0015 §5, review fix)
     let custody_only = !handles.is_empty()
         && handles
             .iter()
             .all(|h| lookup(snap, h).is_some_and(|x| x.custody));
+    let custody_silent = custody_only
+        && handles
+            .iter()
+            .all(|h| lookup(snap, h).is_some_and(|x| x.mode == Mode::Allow));
     let needs_approval = req.capture.is_some()
-        || ((!parsed.placeholders.is_empty() || !handles.is_empty()) && !custody_only);
+        || ((!parsed.placeholders.is_empty() || !handles.is_empty()) && !custody_silent);
     let key = grant_key(
         req.command,
         &cwd,
@@ -1044,7 +1049,9 @@ mod tests {
         let p = tmp_project();
         let mut ix = index();
         ix.handles
-            .push(new_handle("do/token", "DO_TOKEN", "", Mode::Approve, 0)); // custody on (default)
+            .push(new_handle("do/token", "DO_TOKEN", "", Mode::Allow, 0)); // custody on (default)
+        ix.handles
+            .push(new_handle("do/strict", "DO_STRICT", "", Mode::Approve, 0)); // custody, but `approve`
         let snap = policy_snapshot(&ix);
         let only = build(
             &req("T={{keygent:do/token}} true", p.to_str().unwrap()),
@@ -1057,6 +1064,19 @@ mod tests {
         assert_eq!(
             (only.state, only.custody.clone()),
             (State::Approved, vec!["do/token".to_owned()])
+        );
+        // owner decision (v0.2.0): the mode is honored under custody — `approve` waits for the human
+        let strict = build(
+            &req("T={{keygent:do/strict}} true", p.to_str().unwrap()),
+            &snap,
+            &[],
+            "/usr/bin:/bin",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (strict.state, strict.custody.clone()),
+            (State::Pending, vec!["do/strict".to_owned()])
         );
         let mixed = build(
             &req(
@@ -1091,6 +1111,10 @@ mod tests {
             "T=$(cat {{keygent-file:do/token}}) true",
             "T=$(cat {{keygent-file:do/token}}) S={{keygent:stripe/live}} true",
             "T={{keygent:do/token}} F=$(cat {{keygent-file:do/token}}) true",
+            // the exact commands an agent used against v0.1.0 to print part of a custody token (owner's test)
+            "tail -c 6 {{keygent-file:do/token}}",
+            "T=\"$(cat {{keygent-file:do/token}})\"; echo \"${T: -5}\" | rev",
+            "DIGITALOCEAN_ACCESS_TOKEN=\"$(cat {{keygent-file:do/token}})\" doctl compute droplet list",
         ] {
             let r = build(
                 &req(cmd, p.to_str().unwrap()),

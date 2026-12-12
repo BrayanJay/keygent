@@ -1053,6 +1053,10 @@ fn add(v: &mut Vault, handle: &str, description: &str, value: crypto::Secret) ->
         crate::vault::now(),
     );
     rec.custody = !value.expose().iter().any(|&c| c < 0x20 || c == 0x7f);
+    // a custody token only ever reaches commands as a dummy, so it starts prompt-free (as `keygent add`)
+    if rec.custody && rec.mode == Mode::Approve {
+        rec.mode = Mode::Allow;
+    }
     v.index.handles.push(rec);
     v.put_entry(handle, 1, &value)?;
     Ok(Prev::Keep)
