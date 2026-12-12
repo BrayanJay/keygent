@@ -127,7 +127,31 @@ impl Scanner {
     }
 }
 
-/// Redact every string inside `v` in place; returns the number of matches.
+/// Keys whose value names a block's shape (`"type":"text"`, `"media_type":"image/png"`), not its content.
+const SHAPE_KEYS: &[&str] = &["type", "media_type", "mimeType"];
+
+/// A protocol label: a lowercase word (`text`, `tool_reference`) or a MIME type (`image/png`). No secret has this
+/// shape, and the API rejects a block whose label changed: a withheld `type` once made it refuse every later request
+/// of the session. Any other value under a shape key is scanned like the rest.
+fn is_label(s: &str) -> bool {
+    let word = |w: &str, extra: &[u8]| {
+        w.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && w.bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'_' || extra.contains(&b))
+    };
+    s.len() <= 64
+        && match s.split_once('/') {
+            None => word(s, &[]),
+            Some((top, sub)) => word(top, b"-") && word(sub, b"0123456789.+-"),
+        }
+}
+
+/// Shown in place of a whole non-text content block (image, document…) that held a match or could not be checked:
+/// its own fields can't carry a notice and stay valid.
+const BLOCK_WITHHELD: &str = "\u{2039}keygent: content block withheld \u{2014} it held a secret or could not be checked\u{203a}";
+
+/// Redact every string inside `v` in place; returns the number of matches. Shape labels are kept, so the result
+/// keeps the tool's own shape (`updatedToolOutput` must, and so must the content blocks Claude Code sends on).
 fn scrub(v: &mut Value, s: &mut Scanner) -> u64 {
     match v {
         Value::Str(text) => {
@@ -139,11 +163,28 @@ fn scrub(v: &mut Value, s: &mut Scanner) -> u64 {
         }
         Value::Arr(a) => a
             .iter_mut()
-            .map(|x| scrub(x, s))
+            .map(|x| {
+                let hits = scrub(x, s);
+                // an MCP-style content block other than text: replace the whole block with a valid text block
+                let non_text = x
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t != "text" && is_label(t));
+                if hits > 0 && non_text {
+                    *x = Value::Obj(vec![
+                        ("type".into(), Value::str("text")),
+                        ("text".into(), Value::str(BLOCK_WITHHELD)),
+                    ]);
+                }
+                hits
+            })
             .fold(0, u64::saturating_add),
         Value::Obj(m) => m
             .iter_mut()
-            .map(|(_, x)| scrub(x, s))
+            .map(|(k, x)| match x {
+                Value::Str(t) if SHAPE_KEYS.contains(&k.as_str()) && is_label(t) => 0,
+                _ => scrub(x, s),
+            })
             .fold(0, u64::saturating_add),
         _ => 0,
     }
