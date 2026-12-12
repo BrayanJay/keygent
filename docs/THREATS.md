@@ -64,7 +64,7 @@
 | Child double-forks to keep the secret | T2 | Job Object, subreaper; macOS run-id sweep (**best effort**) |
 | Path deny bypass (case, symlink, 8.3, ADS, `\\?\`) | T2 | canonicalize, then match |
 | Human runs `reveal` inside an agent session | T1 | alternate-screen display with auto-clear by default (no scrollback, not in transcript); `--copy` opt-in |
-| User pastes a secret into chat | T1 | UserPromptSubmit block. `!!` marks the handle exposed |
+| User pastes a secret into chat | T1 | Not blocked (owner decision, ADR 0026 amendment); a vault value marks the handle exposed |
 | Agent writes a value into source | T1 | PreToolUse Write/Edit via `Redact` |
 | Secret in argv / `ps` (visible to OTHER users) | T1/T2 | placeholders and `$SECRET` in argument positions refused by default; `{{keygent-file:…}}`; per-handle `argv = "allow"` opt-in with warning |
 | Agent pipes its own input into an approved command (`psql`, `kubectl apply -f -`) | T2 | child stdin is `/dev/null` unless the stored command supplies it; no client stdin frame |

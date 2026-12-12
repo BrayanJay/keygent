@@ -6,7 +6,7 @@
 //!   what the *agent* runs and reads, not the human's own prompts. The prompt is still checked against every vault value
 //!   (broker `RedactExpose`), so a stored value typed into a prompt marks that handle `exposed` (rotate it if that
 //!   matters), and a hit adds one line of context telling the agent to use `{{keygent:<handle>}}` instead of the raw
-//!   value. If the check itself fails, the prompt still goes through. A prompt starting with `!!` skips the check.
+//!   value. If the check itself fails, the prompt still goes through. There is no override prefix (none is needed).
 //! - **post:** every string inside `tool_response` is redacted the same way. Only string values change, so the
 //!   replacement has exactly the tool's own shape, which is what Claude Code validates (`updatedToolOutput`, verified
 //!   on 2.1.332 for Bash and Read). Chained hooks get the redacted response.
@@ -276,11 +276,8 @@ pub fn prompt(chain: &[String]) -> crate::error::Result<()> {
         .get("prompt")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let hits = if text.trim_start().starts_with("!!") {
-        0
-    } else {
-        Scanner::new().redact(text).1
-    };
+    // no override prefix: nothing is blocked, and a leading `!` is Claude Code's shell mode anyway
+    let hits = Scanner::new().redact(text).1;
     emit(compose_prompt(&input, hits, &chain, &mut run_spec))
 }
 
