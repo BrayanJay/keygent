@@ -320,8 +320,10 @@ fn json_str(s: &str) -> String {
         .replace('\n', "\\n")
 }
 
+/// Owner decision (v0.1.2): keygent never blocks a prompt. A vault value in a prompt still marks its handle exposed and
+/// adds one line of context for the agent; keygent's own output never repeats the value.
 #[test]
-fn prompt_hook_blocks_vault_values_and_key_shapes_before_any_observer() {
+fn prompt_hook_never_blocks_and_marks_vault_values_exposed() {
     let root = Root::new();
     init(&root);
     let c = canary();
@@ -334,7 +336,7 @@ fn prompt_hook_blocks_vault_values_and_key_shapes_before_any_observer() {
         )
     };
 
-    // sealed: vault values can't be matched, but a key-shaped token is still blocked locally
+    // sealed: a key-shaped token goes through with the note; the observer runs
     let (code, out, _) = hook_event(
         &root,
         "prompt",
@@ -342,13 +344,18 @@ fn prompt_hook_blocks_vault_values_and_key_shapes_before_any_observer() {
         &prompt(&format!("deploy with {GENERIC}")),
     );
     assert_eq!(code, 0);
+    assert!(!out.contains(r#""decision":"block""#), "{out}");
     assert!(
-        out.contains(r#""decision":"block""#) && out.contains("suppressOriginalPrompt"),
+        out.contains("keygent: this prompt contains a secret value"),
         "{out}"
     );
-    assert!(!seen.exists(), "the observer never ran");
+    assert!(
+        !out.contains(GENERIC),
+        "keygent's own output never repeats it: {out}"
+    );
+    assert!(seen.exists(), "the observer ran");
 
-    // unsealed: a pasted vault value is blocked, the observer still never runs
+    // unsealed: a vault value goes through too, and its handle is marked exposed (SPEC §6.4)
     assert_eq!(unseal(&root, &[]).0, 0);
     let (code, out, _) = hook_event(
         &root,
@@ -358,11 +365,9 @@ fn prompt_hook_blocks_vault_values_and_key_shapes_before_any_observer() {
     );
     assert_eq!(code, 0);
     assert!(
-        out.contains(r#""decision":"block""#) && !out.contains(&c),
+        !out.contains(r#""decision":"block""#) && !out.contains(&c),
         "{out}"
     );
-    assert!(!seen.exists());
-    // Claude Code may still keep the blocked text in local history: the handle is exposed (SPEC §6.4)
     assert_eq!(run(&root, &["exposed"], &[]).1, "do/token\n");
 
     // a clean prompt reaches the observer unchanged, and keygent adds nothing of its own
@@ -373,10 +378,10 @@ fn prompt_hook_blocks_vault_values_and_key_shapes_before_any_observer() {
             .unwrap()
             .contains("list my droplets")
     );
-    // the human's explicit `!!` override goes through
-    let (_, out, _) = hook_event(&root, "prompt", &chain, &prompt(&format!("!! {GENERIC}")));
+    // unreadable input: still not blocked
+    let (code, out, _) = hook_event(&root, "prompt", &chain, "not json");
+    assert_eq!(code, 0);
     assert!(!out.contains("block"), "{out}");
-    assert_no_plaintext(&root, &c);
 }
 
 #[test]
