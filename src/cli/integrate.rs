@@ -771,7 +771,12 @@ pub fn claude(a: Args) -> Result<()> {
     if a.pos.as_slice() != ["claude"] {
         return Err(Error::Usage("keygent integrate claude [--remove]"));
     }
-    let remove = a.has("--remove");
+    set_hooks(a.has("--remove"))
+}
+
+/// Install (or, with `remove`, take out) keygent's Claude Code hooks; other hooks are kept or restored in place.
+/// Also used by `shutdown` / `start` / `safeguard` (ADR 0035).
+pub(super) fn set_hooks(remove: bool) -> Result<()> {
     let dir = home()?.join(".claude");
     let path = dir.join("settings.json");
     let existing = match std::fs::read(&path) {

@@ -19,6 +19,8 @@ mod hook_read;
 #[cfg(unix)]
 mod integrate;
 #[cfg(unix)]
+mod lifecycle;
+#[cfg(unix)]
 mod mcp;
 mod recovery;
 #[cfg(unix)]
@@ -30,7 +32,7 @@ mod trust;
 #[cfg(unix)]
 mod uv;
 #[cfg(target_os = "linux")]
-mod uv_linux;
+pub(crate) mod uv_linux;
 #[cfg(unix)]
 mod webui;
 
@@ -324,10 +326,24 @@ fn run(argv: &[String]) -> Result<()> {
             "keygent doctor [--report]",
         )?),
         #[cfg(unix)]
+        "shutdown" => lifecycle::shutdown(Args::parse(&rest, &[], "keygent shutdown")?),
+        #[cfg(unix)]
+        "start" => lifecycle::start(Args::parse(
+            &rest,
+            &[("--ttl", true), ("--log", true)],
+            "keygent start [--ttl 8h]",
+        )?),
+        #[cfg(unix)]
+        "safeguard" => lifecycle::safeguard(Args::parse(
+            &rest,
+            &[("--all", false)],
+            "keygent safeguard [--all]",
+        )?),
+        #[cfg(unix)]
         "ui" => webui::ui(Args::parse(
             &rest,
-            &[("--no-open", false)],
-            "keygent ui [--no-open]",
+            &[("--no-open", false), ("--login", false)],
+            "keygent ui [--login] [--no-open]",
         )?),
         #[cfg(unix)]
         "passkey" => webui::passkey(Args::parse(
