@@ -50,12 +50,21 @@
 | Agent restores an older `vault.kgt` | T2 on Linux/Windows (keystore readable), T3 on macOS | in-memory generation check, OS-keystore tripwire, `rekey` rotates the DEK. **Defeatable by T3** |
 | Agent spoofs the console (kills UI, binds the port) | T2 | broker-launched UI, origin bound to that child's lifetime |
 | Agent steals the console session | T2 | header token (no cookie), metadata-only, every action needs its own assertion |
-| Agent enrolls its own passkey | T2 | enrollment needs a passphrase proof |
+| Agent enrolls its own passkey | T2 | enrollment needs a passphrase proof; the enrollment ticket is single-use, 5 min (ADR 0034) |
+| Agent talks to the broker as the console (forged `UiCall`) | T2 | `UiCall` needs `ui_mac` under the channel key the broker gave its own `__ui` child over a pipe; refused otherwise (ADR 0034) |
+| Agent squats the socket to collect console assertions | T2 | the `__ui` child checks the broker's `Welcome` proves the channel key before relaying anything (ADR 0034) |
+| Agent replays a console approval, or spends it on another action | T2 | single-use 60 s challenge bound to action, handle and parameters; origin and UP+UV checked by the broker (`tests/console.rs`) |
+| Agent shows a look-alike "enter value" window | T2 | every real console value window shows the session words from the human's terminal; the human cancels a mismatch (**human check**) |
+| Same-user process captures the console's view-value window | T3 | **residual**, as for terminal `reveal` (needs Screen Recording permission) |
+| Agent signs in to the console with the passphrase | T2 | the passphrase is only ever typed in the terminal (`ui --login` proof); the link is single-use for 2 min; every action still needs the broker-raised OS prompt (ADR 0034) |
+| Agent turns keygent off (`shutdown`) | T1 | passphrase required; a T2 agent can edit `settings.json` itself (ADR 0003, 0035) |
+| Agent wipes the vault (`safeguard`) | T2 | needs the human's Touch ID or passphrase plus the typed phrase (ADR 0035) |
+| Keylogger on a compromised device during `safeguard` | T3 | the OS prompt comes first; the passphrase is asked only when no OS prompt exists (ADR 0035) |
 | Agent drives the browser (computer use) | T2 | OS UV prompt can't be passed by software |
 | Child double-forks to keep the secret | T2 | Job Object, subreaper; macOS run-id sweep (**best effort**) |
 | Path deny bypass (case, symlink, 8.3, ADS, `\\?\`) | T2 | canonicalize, then match |
 | Human runs `reveal` inside an agent session | T1 | alternate-screen display with auto-clear by default (no scrollback, not in transcript); `--copy` opt-in |
-| User pastes a secret into chat | T1 | UserPromptSubmit block. `!!` marks the handle exposed |
+| User pastes a secret into chat | T1 | Not blocked (owner decision, ADR 0026 amendment); a vault value marks the handle exposed |
 | Agent writes a value into source | T1 | PreToolUse Write/Edit via `Redact` |
 | Secret in argv / `ps` (visible to OTHER users) | T1/T2 | placeholders and `$SECRET` in argument positions refused by default; `{{keygent-file:…}}`; per-handle `argv = "allow"` opt-in with warning |
 | Agent pipes its own input into an approved command (`psql`, `kubectl apply -f -`) | T2 | child stdin is `/dev/null` unless the stored command supplies it; no client stdin frame |
@@ -101,6 +110,9 @@ All items below are tagged **`known-gap`** in the leak suite: the test asserts t
    - **Config steering:** any tool (allowed or approved) reads agent-editable config (`~/.curlrc`, `.npmrc`, `~/.aws/config`,
      kubeconfig, `.git/config`, proxy dotfiles). Mitigated by "config changed since last approval" warnings for known files, and by `home = "scratch"`.
    - **Device pepper** on Linux/Windows is readable by any same-user process, so it protects only against off-box copies.
+   - **Transformed output of an approved non-custody run:** slices of 8+ bytes and reversals are redacted (fragment stage); shorter
+     slices, encodings of a slice or arithmetic on a value can't be told apart from normal output. The gate is the human's approval of
+     exactly what runs; custody commands only ever hold dummies, so project trust is offered for custody handles only (SPEC §17 row 200).
    - `Redact` inherently confirms a candidate value. The defense is the 80-bit strength floor plus rate limits.
    - Old `backup` files stay decryptable with the old factors after `passwd`/`rekey`.
    - **Agent sandbox (ADR 0032):** the broker spawns outside it, so runs from a sandboxed peer need a human approval; `http_request`/`db_query`
@@ -109,7 +121,7 @@ All items below are tagged **`known-gap`** in the leak suite: the test asserts t
      side-effect function (`pg_terminate_backend`, advisory locks, `dblink` if installed). For Redis the 77-command allowlist is keygent's
      only control and plain `redis://` sends `AUTH` in the clear. A role with read-only grants (Redis: ACL user with `+@read`) is the strong
      guarantee ([ADR 0031](adr/0031-broker-side-db-queries.md)).
-1. **(T2, was misfiled as T3 before v6) A child's env is readable by same-user processes while it runs:** `/proc/<pid>/environ`, `KERN_PROCARGS2`, PEB via
+1. **(T2, was misfiled as T3 before v6; since v0.2.0 only for handles opted in to plaintext runs, ADR 0036) A child's env is readable by same-user processes while it runs:** `/proc/<pid>/environ`, `KERN_PROCARGS2`, PEB via
    `ReadProcessMemory`. Fix: Phase 6 egress proxy. Observed 2026-11-16 ([spike 04](spikes/04-platform-unix.md) §2): readable on Linux and macOS for third-party binaries.
    macOS 26 strips the env of Apple platform binaries (`/usr/bin/curl`) from `KERN_PROCARGS2`. That is undocumented and version-dependent,
    so it's **not** claimed as a control.
@@ -125,5 +137,5 @@ All items below are tagged **`known-gap`** in the leak suite: the test asserts t
    `O_EXLOCK` / immutable-flag check. Windows: same pattern, revisit with the Windows platform layer.
 6. **Swap exposure** of non-secret-arena broker heap on macOS and Windows (encrypted swap recommended).
 7. **macOS containment** is best effort. The env-tag sweep alone misses Apple-binary survivors on macOS 26; session-id sweep proposed in [ADR 0009](adr/0009-macos-session-sweep.md).
-8. **Approved commands** can leak through transformations or exit codes (T2, by design the human's call). The approval prompt shows the exact command.
+8. **Approved commands** can leak through transformations or exit codes (T2, by design the human's call). **Strict vault (v0.2.0, ADR 0036):** this applies only to handles the human opted in with `--plaintext-runs allow`. Every other non-custody value is refused before it reaches a command. The approval prompt shows the exact command, with a warning when it pipes a secret through a print/transform tool. Since v0.2.0, slices of 8+ bytes and reversals are redacted, also split across stdout and stderr (leak suite: `reversed`, `split across stdout and stderr` now enforced). Shorter slices, encodings of a slice and arithmetic remain possible.
    The leak suite asserts two forms: the value reversed, and halves written to stdout and stderr (`tests/leak.rs`, `known-gap`).

@@ -62,7 +62,18 @@ Every phase ends with tests **on Linux, macOS and Windows**, the leak suite, and
 
 ## Phase 4 — Web console
 
-- [ ] Broker-launched, verified `keygent-ui`; passkeys; approvals via `render_for_approval()`; management; headless URL mode
+- [x] Broker-launched `keygent __ui` (same binary, channel key), passkeys (enroll/login/per-action), approvals via `render_for_approval()`, management, native value windows (macOS), auto-lock, headless URL mode — v0.2.0 ([ADR 0034](adr/0034-web-console-build-and-native-value-dialogs.md)); open: Linux `pinentry` value windows, real-browser spike 09, Windows
+
+## Strict vault (ADR 0036): fakes everywhere, real values only inside the broker
+
+- [x] S0 strict switch: non-custody values never reach commands unless the human opts a handle in (`--plaintext-runs allow`) — v0.2.0
+- [ ] S1 `HTTPS_PROXY` route + per-run CA (ADR 0022 C2)
+- [ ] S2 SigV4 re-sign: AWS, S3, R2, Spaces, MinIO (C3)
+- [ ] S3 OAuth token-request custody (C4)
+- [ ] S4 database wire custody: Postgres (SCRAM upstream), Redis (`AUTH`) behind a local port with a dummy password
+- [ ] S5 broker as `ssh-agent`: keys never leave, signing in the broker, one approval per (key, server host key)
+- [ ] S6 GCP service-account custody: RS256 token exchange in the broker, dummy access token
+- [ ] S7 kubeconfig custody: bearer swap, client-certificate upstream TLS in the broker
 
 ## Phase 5 — lean-ctx + distribution
 
@@ -99,7 +110,7 @@ See SPEC §14.
 - [x] Exposure (SPEC §6.4): hook hits mark handles exposed, `keygent exposed [--mark]`, rotate notice on runs
 - [x] Claude Code sandbox: `keygent run` works inside it; runs from a sandboxed process need a human approval ([ADR 0032](adr/0032-agent-sandbox.md))
 - [x] K3b broker-side Redis queries: same frame and opt-in, `redis://`/`rediss://`, 77-command read allowlist ([ADR 0031](adr/0031-broker-side-db-queries.md))
-- [ ] S4 Web console: loopback random port, passkeys (Touch ID / Windows Hello), write-only value entry, gated reveal, approvals (ADR 0005 amendment)
+- [x] S4 Web console: loopback random port, passkeys (Touch ID), add/view/rotate in native windows (values never in the browser), approvals — v0.2.0, ADR 0034 (Windows Hello with the Windows layer)
 
 **Env sets** ([ADR 0019](adr/0019-env-sets.md))
 - [ ] Index `sets` table + `set add|rotate|edit|rm|ls`, dotenv paste entry, tier/aliases

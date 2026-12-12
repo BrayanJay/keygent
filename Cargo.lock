@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "keygent"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -218,6 +218,7 @@ dependencies = [
  "hmac",
  "libc",
  "pbkdf2",
+ "ring",
  "rustls",
  "sha2",
  "zeroize",

@@ -1,0 +1,151 @@
+/* keygent console styles (ADR 0034). Compiled by the pinned Tailwind v4 standalone CLI into app.css, which is embedded
+   in keygent-ui. shadcn/ui design tokens, rebuilt without React. */
+@import "tailwindcss";
+@source "./index.html";
+@source "./app.js";
+/* classes app.js builds from a variable (stat colors) */
+@source inline("text-primary text-destructive text-success");
+
+@theme {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
+  --radius-lg: 0.75rem;
+  --radius-md: 0.5rem;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  --background: oklch(0.985 0.002 286);
+  --foreground: oklch(0.21 0.006 286);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.967 0.003 286);
+  --muted-foreground: oklch(0.552 0.016 286);
+  --border: oklch(0.92 0.004 286);
+  --ring: oklch(0.606 0.25 292);
+  --primary: oklch(0.541 0.281 293);
+  --primary-foreground: oklch(0.985 0 0);
+  --accent: oklch(0.943 0.029 295);
+  --success: oklch(0.596 0.145 163);
+  --warning: oklch(0.666 0.179 58);
+  --destructive: oklch(0.577 0.245 27);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.141 0.005 286);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.18 0.006 286);
+    --muted: oklch(0.244 0.006 286);
+    --muted-foreground: oklch(0.705 0.015 286);
+    --border: oklch(0.274 0.006 286);
+    --ring: oklch(0.702 0.183 293);
+    --primary: oklch(0.627 0.265 293);
+    --primary-foreground: oklch(0.985 0 0);
+    --accent: oklch(0.283 0.07 293);
+    --success: oklch(0.696 0.17 163);
+    --warning: oklch(0.769 0.188 70);
+    --destructive: oklch(0.704 0.191 22);
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  * { @apply border-border; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-background text-foreground font-sans antialiased; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-ring; }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-md px-3.5 h-9 text-sm font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer select-none; }
+  .btn-primary { @apply bg-primary text-primary-foreground hover:opacity-90 shadow-sm; }
+  .btn-outline { @apply border bg-card hover:bg-muted; }
+  .btn-ghost { @apply hover:bg-muted; }
+  .btn-danger { @apply bg-destructive text-white hover:opacity-90 shadow-sm; }
+  .btn-sm { @apply h-8 px-2.5 text-xs; }
+  .card { @apply rounded-lg border bg-card shadow-sm; }
+  .badge { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap; }
+  .badge-muted { @apply bg-muted text-muted-foreground; }
+  .badge-primary { @apply bg-accent text-primary; }
+  .badge-success { @apply bg-success/15 text-success; }
+  .badge-warning { @apply bg-warning/15 text-warning; }
+  .badge-danger { @apply bg-destructive/15 text-destructive; }
+  .nav-link { @apply flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground; }
+  .nav-link[aria-current="page"] { @apply bg-accent text-primary; }
+  .input { @apply h-9 w-full rounded-md border bg-card px-3 text-sm placeholder:text-muted-foreground; }
+  .code { @apply font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-all; }
+  .dot { @apply inline-block size-2 rounded-full; }
+
+  /* Overview hero: a soft success-to-violet wash */
+  .hero-bg { background: linear-gradient(120deg, color-mix(in oklch, var(--success) 10%, transparent), transparent 45%),
+                         linear-gradient(300deg, color-mix(in oklch, var(--primary) 12%, transparent), transparent 55%); }
+  .ttl-bar { transition: width .6s ease; }
+
+  /* Sign-in / lock screen */
+  .signin-bg { background: radial-gradient(60rem 40rem at 50% -10%, color-mix(in oklch, var(--primary) 18%, transparent), transparent 70%), var(--background); }
+}
+
+/* Auth scene: fingerprint → auth line → vault (no libraries; data-state set by app.js) */
+.auth-scene { --fp: var(--primary); --line: var(--border); --vault: var(--muted-foreground); transition: transform .15s ease; }
+.auth-scene:hover { transform: scale(1.02); }
+.auth-scene[data-state="ok"] { --fp: var(--success); --line: var(--success); --vault: var(--success); }
+.auth-scene[data-state="err"] { --fp: var(--destructive); }
+.auth-scene[data-state="locked"] { --fp: var(--warning); }
+.auth-scene .halo { fill: color-mix(in oklch, var(--fp) 12%, transparent); stroke: color-mix(in oklch, var(--fp) 35%, transparent); stroke-width: 1; transition: fill .4s, stroke .4s; }
+.auth-scene .fp path { stroke: var(--fp); stroke-dasharray: 130; stroke-dashoffset: 0; transition: stroke .35s; }
+.auth-scene .scanbar { fill: var(--fp); opacity: 0; }
+.auth-scene .track { stroke: var(--line); stroke-width: 2; stroke-dasharray: 3 7; transition: stroke .3s; }
+.auth-scene .link { stroke: var(--success); stroke-width: 3; stroke-dasharray: 74; stroke-dashoffset: 74; }
+.auth-scene .spark { fill: var(--success); opacity: 0; }
+.auth-scene .vault .body { stroke: var(--vault); fill: color-mix(in oklch, var(--vault) 8%, transparent); transition: stroke .3s .55s, fill .3s .55s; }
+.auth-scene .vault .door, .auth-scene .vault .dial { stroke: var(--vault); transition: stroke .3s .55s; }
+.auth-scene .vault .dial { transform-box: fill-box; transform-origin: center; }
+.auth-scene .vault .check { stroke: var(--success); stroke-width: 4; stroke-dasharray: 40; stroke-dashoffset: 40; }
+
+/* waiting for Touch ID: ridges trace in, a scan line sweeps */
+.auth-scene[data-state="scan"] .fp path { animation: fp-trace 1.8s ease-in-out infinite; }
+.auth-scene[data-state="scan"] .fp path:nth-child(2) { animation-delay: .1s; }
+.auth-scene[data-state="scan"] .fp path:nth-child(3) { animation-delay: .2s; }
+.auth-scene[data-state="scan"] .fp path:nth-child(4) { animation-delay: .3s; }
+.auth-scene[data-state="scan"] .fp path:nth-child(5) { animation-delay: .4s; }
+.auth-scene[data-state="scan"] .fp path:nth-child(6) { animation-delay: .5s; }
+.auth-scene[data-state="scan"] .fp path:nth-child(7) { animation-delay: .6s; }
+.auth-scene[data-state="scan"] .scanbar { animation: fp-scan 1.8s ease-in-out infinite; }
+.auth-scene[data-state="scan"] .halo { animation: fp-breathe 1.8s ease-in-out infinite; }
+
+/* accepted: green ridges, the auth line runs into the vault, the dial spins open, a check draws in */
+.auth-scene[data-state="ok"] .link { animation: link-run .45s .2s ease-out forwards; }
+.auth-scene[data-state="ok"] .spark { animation: spark-run .45s .2s ease-out forwards; }
+.auth-scene[data-state="ok"] .dial { animation: dial-open .7s .65s cubic-bezier(.2,.8,.2,1) forwards; }
+.auth-scene[data-state="ok"] .check { animation: check-draw .35s 1.15s ease-out forwards; }
+
+/* refused */
+.auth-scene[data-state="err"] .fp { animation: fp-shake .4s ease-in-out; }
+
+@keyframes fp-trace { 0% { stroke-dashoffset: 130; opacity: .35; } 45% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: -130; opacity: .35; } }
+@keyframes fp-scan { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: .9; } 85% { opacity: .9; } 100% { transform: translateY(84px); opacity: 0; } }
+@keyframes fp-breathe { 50% { fill: color-mix(in oklch, var(--fp) 22%, transparent); } }
+@keyframes link-run { to { stroke-dashoffset: 0; } }
+@keyframes spark-run { 0% { opacity: 1; transform: translateX(0); } 90% { opacity: 1; } 100% { opacity: 0; transform: translateX(74px); } }
+@keyframes dial-open { to { transform: rotate(270deg) scale(.6); opacity: 0; } }
+@keyframes check-draw { to { stroke-dashoffset: 0; } }
+@keyframes fp-shake { 20%, 60% { transform: translate(14px, 16px) scale(1.375); } 40%, 80% { transform: translate(18px, 16px) scale(1.375); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-scene *, .auth-scene { animation: none !important; transition: none !important; }
+  .auth-scene[data-state="ok"] .link, .auth-scene[data-state="ok"] .check { stroke-dashoffset: 0; }
+  .auth-scene[data-state="ok"] .dial { opacity: 0; }
+}

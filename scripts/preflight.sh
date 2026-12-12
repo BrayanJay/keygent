@@ -6,8 +6,8 @@ cd "$(dirname "$0")/.."
 step() { printf '\n==> %s\n' "$*"; }
 
 step "plaintext boundary (SPEC §4.2)"
-# hook/, adapter/, policy/, proto/ and ui/ must never name secret types.
-if grep -rnwE 'Secret|Dek|Kek|Subkey' src/hook src/adapter src/policy src/proto src/ui 2>/dev/null \
+# hook/, adapter/, policy/, proto/ and ui/ code must never name secret types (Rust files; ui/assets is page text).
+if grep -rnwE 'Secret|Dek|Kek|Subkey' --include='*.rs' src/hook src/adapter src/policy src/proto src/ui 2>/dev/null \
      | grep -vE '^[^:]+:[0-9]+:\s*//'; then
   echo "preflight: secret type referenced outside the plaintext boundary" >&2; exit 1
 fi

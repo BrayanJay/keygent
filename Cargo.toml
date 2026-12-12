@@ -1,6 +1,6 @@
 [package]
 name = "keygent"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Sealed secrets broker for AI coding agents"
@@ -23,6 +23,8 @@ sha2 = { version = "0.11", default-features = false }
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 # TLS client for the custody proxy (ADR 0022): ring provider, TLS 1.2+1.3; roots come from the OS bundle
+# ES256 passkey checks for the web console (ADR 0034): already linked through rustls, so about 0 KB
+ring = { version = "0.17", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]

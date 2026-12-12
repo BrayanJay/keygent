@@ -391,7 +391,7 @@ fn edit_policy_and_settings() {
     );
     assert_eq!(code, 0, "{err}");
     assert!(
-        err.contains("mode:        approve → deny") && err.contains("env:         S_K → SVC_KEY")
+        err.contains("mode:        allow → deny") && err.contains("env:         S_K → SVC_KEY")
     );
     let (code, _, err) = run(&root, &["edit", "s/k", "--argv", "allow"], &[PASS, "y"]);
     assert_eq!(code, 0, "{err}");
@@ -538,13 +538,13 @@ fn unseal_status_ls_seal() {
     );
     let (code, out, err) = run(&root, &["ls"], &[]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(out, "a/b  $A_B  approve  custody\n");
+    assert_eq!(out, "a/b  $A_B  allow  custody\n");
     // a CLI write while unsealed is picked up by the broker (ADR 0012 reload)
     assert_eq!(add(&root, "c/d", &canary()).0, 0);
     let (_, out, _) = run(&root, &["ls"], &[]);
     assert_eq!(
         out,
-        "a/b  $A_B  approve  custody\nc/d  $C_D  approve  custody\n"
+        "a/b  $A_B  allow  custody\nc/d  $C_D  allow  custody\n"
     );
     // the description is listed so an agent can find a handle from the user's words
     let (code, _, err) = run(
@@ -561,18 +561,21 @@ fn unseal_status_ls_seal() {
     let (_, out, _) = run(&root, &["ls"], &[]);
     assert_eq!(
         out,
-        "a/b  $A_B  approve  custody\nc/d  $C_D  approve  custody  — DigitalOcean API token (personal)\n"
+        "a/b  $A_B  allow  custody\nc/d  $C_D  allow  custody  — DigitalOcean API token (personal)\n"
     );
     // custody is on by default (ADR 0022); `add --no-custody` and `edit --custody off` turn it off
     let (code, _, err) = run(&root, &["add", "e/f", "--no-custody"], &[PASS, &canary()]);
     assert_eq!(code, 0, "{err}");
     let (code, _, err) = run(&root, &["edit", "a/b", "--custody", "off"], &[PASS, "y"]);
     assert_eq!(code, 0, "{err}");
-    assert!(err.contains("custody:     on → off"), "{err}");
+    assert!(
+        err.contains("custody:     on → off") && err.contains("mode:        allow → approve"),
+        "{err}"
+    );
     let (_, out, _) = run(&root, &["ls"], &[]);
     assert_eq!(
         out,
-        "a/b  $A_B  approve\nc/d  $C_D  approve  custody  — DigitalOcean API token (personal)\ne/f  $E_F  approve\n"
+        "a/b  $A_B  approve\nc/d  $C_D  allow  custody  — DigitalOcean API token (personal)\ne/f  $E_F  approve\n"
     );
     // runtime files are owner-only; the broker log never contains the value
     use std::os::unix::fs::PermissionsExt;
@@ -1333,7 +1336,7 @@ fn capture_stores_stdout_as_a_new_handle_without_showing_it() {
         "{err}"
     );
     let (_, out, _) = run(&root, &["ls"], &[]);
-    assert!(out.contains("new/tok  $KEYGENT_NEW_TOK  approve"), "{out}");
+    assert!(out.contains("new/tok  $KEYGENT_NEW_TOK  allow"), "{out}");
     // a captured single-line value defaults to custody (ADR 0022): runs need no prompt and the child only ever
     // holds a dummy with the value's shape (48 hex chars), never the value
     let s = run_in(
@@ -1479,4 +1482,62 @@ fn agent_requests_a_missing_secret_and_the_human_answers_with_add() {
         audit.contains("\"event\":\"handle_request\"") && !audit.contains("IPG"),
         "the reason is never audited"
     );
+}
+
+/// ADR 0036 strict vault: a plaintext (non-custody) value never reaches a command until the human opts that handle in;
+/// turning it off again stops it at run start. Custody handles are unaffected.
+#[test]
+fn strict_vault_refuses_plaintext_until_the_human_opts_in() {
+    let root = Root::new();
+    init(&root);
+    let c = canary();
+    let (code, _, err) = run(&root, &["add", "db/pass", "--no-custody"], &[PASS, &c]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(unseal(&root, &[]).0, 0);
+    let proj = root.0.join("proj");
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    let refused = "keygent: db/pass is plaintext (strict vault) — ask the user: keygent edit <h> --plaintext-runs allow\n";
+    for cmd in [
+        "P={{keygent:db/pass}} sh -c 'printf %s \"$P\"'",
+        "P=$(cat {{keygent-file:db/pass}}) true",
+    ] {
+        let (code, out, err) = run_in(&root, &proj, &["run", "--", cmd]).finish();
+        assert_eq!((code, err.as_str()), (77, refused), "{cmd}");
+        assert!(!out.contains(&c));
+    }
+    // the human opts in: warned, then the normal per-command approval
+    let (code, _, err) = run(
+        &root,
+        &["edit", "db/pass", "--plaintext-runs", "allow"],
+        &[PASS, "y"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        err.contains("plaintext runs: off → allow") && err.contains("⚠ plaintext runs"),
+        "{err}"
+    );
+    let mut s = run_in(
+        &root,
+        &proj,
+        &[
+            "run",
+            "--",
+            "P={{keygent:db/pass}} sh -c 'printf %s \"$P\"'",
+        ],
+    );
+    s.expect(WAITING);
+    approve(&root);
+    let (code, out, err) = s.finish();
+    assert_eq!((code, out.as_str()), (0, "‹keygent:db/pass›"), "{err}");
+    // and off again
+    let (code, _, err) = run(
+        &root,
+        &["edit", "db/pass", "--plaintext-runs", "off"],
+        &[PASS, "y"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) =
+        run_in(&root, &proj, &["run", "--", "P={{keygent:db/pass}} true"]).finish();
+    assert_eq!((code, err.as_str()), (77, refused));
+    assert_no_plaintext(&root, &c);
 }

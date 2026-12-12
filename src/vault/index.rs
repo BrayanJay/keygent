@@ -127,6 +127,8 @@ pub struct HandleRec {
     pub custody: bool,
     /// Read-only broker-side queries with this handle's connection URL (K3, ADR 0031). Off unless the human enables it.
     pub db: bool,
+    /// Strict vault (ADR 0036): a non-custody value reaches a command only when the human turned this on.
+    pub plaintext_runs: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -159,6 +161,8 @@ pub struct Security {
     pub run_max_minutes: u32,
     pub remember_enabled: bool,
     pub default_mode: Mode,
+    /// Seconds the web console waits after losing focus before it locks (0 = immediately, ADR 0034).
+    pub console_lock_secs: u32,
 }
 
 /// SPEC §4.1 defaults.
@@ -168,7 +172,11 @@ pub const SECURITY_DEFAULT: Security = Security {
     run_max_minutes: 30,
     remember_enabled: true,
     default_mode: Mode::Approve,
+    console_lock_secs: 60,
 };
+
+/// The console lock choices (ADR 0034); anything else is refused. 900 s is the console session length.
+pub const CONSOLE_LOCK_CHOICES: [u32; 5] = [0, 30, 60, 300, 900];
 
 /// Hard ceilings for security settings (SPEC §4.1): TTL ≤ 24 h, run ≤ 4 h.
 pub const TTL_MAX_CEILING: u32 = 24 * 3600;
@@ -278,7 +286,12 @@ impl Index {
             e.u32(t::security::IDLE, s.idle_secs)?;
             e.u32(t::security::RUN_MAX_MINUTES, s.run_max_minutes)?;
             e.bool(t::security::REMEMBER_ENABLED, s.remember_enabled)?;
-            e.u8(t::security::DEFAULT_MODE, s.default_mode as u8)
+            e.u8(t::security::DEFAULT_MODE, s.default_mode as u8)?;
+            // only when changed, so vaults that never set it keep their exact encoding
+            if s.console_lock_secs != SECURITY_DEFAULT.console_lock_secs {
+                e.u32(t::security::CONSOLE_LOCK, s.console_lock_secs)?;
+            }
+            Ok(())
         })?;
         if let Some(a) = &self.audit_anchor {
             e.nested(t::index::AUDIT_ANCHOR, |e| {
@@ -345,6 +358,9 @@ fn enc_handle(e: &mut Encoder, h: &HandleRec) -> std::result::Result<(), TlvErro
     // written only when on, so vaults that never use it keep their bytes (and older binaries can read them)
     if h.db {
         e.bool(th::DB, true)?;
+    }
+    if h.plaintext_runs {
+        e.bool(th::PLAINTEXT_RUNS, true)?;
     }
     Ok(())
 }
@@ -477,6 +493,10 @@ fn decode_handle(d: &mut Decoder<'_>) -> std::result::Result<HandleRec, TlvError
         Some(v) => d.as_bool(th::DB, v)?,
         None => false,
     };
+    let plaintext_runs = match d.opt(th::PLAINTEXT_RUNS)? {
+        Some(v) => d.as_bool(th::PLAINTEXT_RUNS, v)?,
+        None => false,
+    };
     if previous_value.is_some() != previous_version_until.is_some() {
         return Err(TlvError::Shape(th::PREVIOUS_VALUE));
     }
@@ -499,6 +519,7 @@ fn decode_handle(d: &mut Decoder<'_>) -> std::result::Result<HandleRec, TlvError
         previous_value,
         custody,
         db,
+        plaintext_runs,
     })
 }
 
@@ -589,8 +610,15 @@ fn decode_inner(b: &[u8]) -> std::result::Result<Index, TlvError> {
     let remember_enabled = sd.as_bool(t::security::REMEMBER_ENABLED, v)?;
     let v = sd.req(t::security::DEFAULT_MODE)?;
     let default_mode = enum_u8(&sd, t::security::DEFAULT_MODE, v, mode)?;
+    let console_lock_secs = match sd.opt(t::security::CONSOLE_LOCK)? {
+        Some(v) => sd.as_u32(t::security::CONSOLE_LOCK, v)?,
+        None => SECURITY_DEFAULT.console_lock_secs,
+    };
     sd.finish()?;
-    if ttl_max_secs > TTL_MAX_CEILING || run_max_minutes > RUN_MAX_CEILING_MIN {
+    if ttl_max_secs > TTL_MAX_CEILING
+        || run_max_minutes > RUN_MAX_CEILING_MIN
+        || !CONSOLE_LOCK_CHOICES.contains(&console_lock_secs)
+    {
         return Err(TlvError::Value(t::index::SECURITY_SETTINGS));
     }
     let audit_anchor = match d.opt(t::index::AUDIT_ANCHOR)? {
@@ -620,6 +648,7 @@ fn decode_inner(b: &[u8]) -> std::result::Result<Index, TlvError> {
             run_max_minutes,
             remember_enabled,
             default_mode,
+            console_lock_secs,
         },
         audit_anchor,
         tripwire_id,
@@ -653,6 +682,7 @@ pub fn new_handle(
         previous_value: None,
         custody: true,
         db: false,
+        plaintext_runs: false,
     }
 }
 

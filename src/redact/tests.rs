@@ -127,7 +127,8 @@ fn hold_back_never_emits_a_secret_prefix_early() {
     s.push(b"KEYGENT_CANARY_q8", &mut out);
     assert!(out.is_empty());
     s.push(b"NOPE", &mut out);
-    assert_eq!(out, b"KEYGENT_CANARY_q8NOPE");
+    // released as soon as that's certain; the 17-byte slice of the value itself is a fragment (fragment.rs)
+    assert_eq!(out, "KEYGENT_‹keygent:stripe/live›NOPE".as_bytes());
 }
 
 #[test]

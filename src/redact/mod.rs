@@ -9,6 +9,7 @@
 //! - Pattern bytes are secret-derived: kept in `Secret`s (locked arena in the broker); total ≤ 8 MiB (SPEC §5.8).
 
 pub mod encode;
+mod fragment;
 
 use crate::crypto::Secret;
 use std::collections::{HashMap, HashSet};
@@ -40,6 +41,8 @@ pub struct Redactor {
     /// `short[k]` holds every pattern's first `k` bytes (k = 1..7), packed little-endian, for hold-back near the end.
     short: Vec<HashSet<u64>>,
     handles: Vec<String>,
+    /// Second stage: slices and reversals of values (`fragment.rs`).
+    frags: fragment::Fragments,
 }
 
 fn pack(b: &[u8]) -> u64 {
@@ -121,6 +124,7 @@ impl Redactor {
             filter: vec![0u64; FILTER_BITS / 64],
             short: (0..8).map(|_| HashSet::new()).collect(),
             handles: Vec::new(),
+            frags: fragment::Fragments::new(),
         };
         let mut total = 0usize;
         for (handle, value) in secrets {
@@ -132,6 +136,7 @@ impl Redactor {
                 }
             };
             let hid = u32::try_from(hid).map_err(|_| BuildError::TooLarge)?;
+            r.frags.add(value, hid);
             for v in encode::variants(value) {
                 if v.len() < MIN_PATTERN {
                     continue;
@@ -252,6 +257,7 @@ impl Redactor {
             hits: 0,
             vault_hits: Vec::new(),
             swallow: false,
+            frag: fragment::FragStream::default(),
         }
     }
 
@@ -298,6 +304,8 @@ pub struct Stream<'r> {
     /// A detector token hit the `MAX_DETECT` hold cap and was redacted at the buffer end: its continuation in the
     /// next chunks is swallowed too, until a non-token byte (fail closed, not "redact 64 KiB then leak the rest").
     swallow: bool,
+    /// Fragment stage state (holds the last 7 undecided bytes).
+    frag: fragment::FragStream,
 }
 
 impl Stream<'_> {
@@ -305,12 +313,32 @@ impl Stream<'_> {
     pub fn push(&mut self, data: &[u8], out: &mut Vec<u8>) {
         self.reserve(data.len());
         self.pending.extend_from_slice(data);
-        self.process(false, out);
+        let mut stage = Zeroizing::new(Vec::with_capacity(data.len()));
+        self.process(false, &mut stage);
+        self.fragments(&stage, false, out);
     }
 
     /// EOF: release everything, redacting complete matches and secret-like held prefixes.
     pub fn finish(&mut self, out: &mut Vec<u8>) {
-        self.process(true, out);
+        let mut stage = Zeroizing::new(Vec::new());
+        self.process(true, &mut stage);
+        self.fragments(&stage, true, out);
+    }
+
+    /// Second stage: slices and reversals of values that the full-value matcher can't see.
+    fn fragments(&mut self, stage: &[u8], eof: bool, out: &mut Vec<u8>) {
+        let r = self.r;
+        let mut seen: Vec<u32> = Vec::new();
+        let hits = self.frag.push(&r.frags, stage, eof, out, &mut |h, o| {
+            r.push_token(Some(h), o);
+            if !seen.contains(&h) {
+                seen.push(h);
+            }
+        });
+        self.hits = self.hits.saturating_add(hits);
+        for h in seen {
+            note(&mut self.vault_hits, Some(h));
+        }
     }
 
     /// Grow `pending` without leaving the old allocation readable (it can hold partial secrets).

@@ -222,3 +222,80 @@ fn unsealed_but_unreachable_redaction_withholds_the_text() {
     assert_eq!(scrub(&mut v, &mut s), 1);
     assert_eq!(v.get("stdout").and_then(Value::as_str), Some(WITHHELD));
 }
+
+fn unreachable_scanner(tag: &str) -> Scanner {
+    let gone = std::env::temp_dir().join(format!("kg-gone-{tag}-{}", std::process::id()));
+    Scanner {
+        dirs: Some(platform::Dirs {
+            data: gone.join("data"),
+            config: gone.join("config"),
+            state: gone.join("state"),
+            run: gone.join("run"),
+        }),
+        mode: Mode::Vault,
+        local: None,
+    }
+}
+
+#[test]
+fn withholding_keeps_content_blocks_valid() {
+    // an MCP tool's content blocks with the broker gone: a withheld `type` made the API reject the whole session
+    let mut s = unreachable_scanner("blocks");
+    let mut v = json::parse(
+        br#"[{"type":"text","text":"unchecked"},
+             {"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo"}}]"#,
+    )
+    .unwrap();
+    assert!(scrub(&mut v, &mut s) > 0);
+    let Value::Arr(blocks) = &v else {
+        panic!("not an array")
+    };
+    let text = &blocks[0];
+    assert_eq!(text.get("type").and_then(Value::as_str), Some("text"));
+    assert_eq!(text.get("text").and_then(Value::as_str), Some(WITHHELD));
+    // the image's own fields can't hold the notice: the whole block becomes a text block
+    let image = &blocks[1];
+    assert_eq!(image.get("type").and_then(Value::as_str), Some("text"));
+    assert_eq!(
+        image.get("text").and_then(Value::as_str),
+        Some(BLOCK_WITHHELD)
+    );
+}
+
+#[test]
+fn shape_values_that_are_not_labels_are_still_scanned() {
+    let mut s = unreachable_scanner("shape");
+    let mut v =
+        json::parse(br#"{"type":"KEYGENT_CANARY_shape7Q","mimeType":"text/plain"}"#).unwrap();
+    assert_eq!(scrub(&mut v, &mut s), 1);
+    assert_eq!(v.get("type").and_then(Value::as_str), Some(WITHHELD));
+    assert_eq!(
+        v.get("mimeType").and_then(Value::as_str),
+        Some("text/plain")
+    );
+}
+
+#[test]
+fn labels() {
+    for ok in [
+        "text",
+        "tool_reference",
+        "image/png",
+        "application/vnd.api+json",
+        "audio/mp4",
+    ] {
+        assert!(is_label(ok), "{ok}");
+    }
+    for no in [
+        "",
+        "Text",
+        "KEYGENT_CANARY_x",
+        "abc123",
+        "toolu_01K7Z",
+        "image/",
+        "/png",
+        "a b",
+    ] {
+        assert!(!is_label(no), "{no}");
+    }
+}

@@ -275,6 +275,38 @@ The agent points the tool's API base URL at `$KEYGENT_PROXY_URL/<host>/` (most C
 A tool that skips the proxy just sends the dummy and gets "unauthorized", so nothing leaks. Every proxied request is audited.
 Values that aren't HTTP API keys (database passwords, SSH keys, multi-line files) use `--no-custody` and the normal approval.
 
+**Which custody commands run without asking** (v0.2.0). The handle's mode decides:
+
+| Custody handle | Agent's commands |
+|---|---|
+| mode `allow` (the default for new custody secrets) | run with no prompt, anywhere |
+| mode `approve`, listed in a project's `.keygent.toml` that you trusted | run with no prompt **inside that project**; prompt elsewhere |
+| mode `approve`, anything else | ask you per command |
+| mode `deny` | refused |
+
+Trusting a project (`keygent trust`, or **Projects → + Add project** in the console) is your standing approval for the custody
+secrets its manifest lists. If the agent edits the manifest, the trust stops matching and commands prompt (or are refused) until you
+trust it again. Non-custody values always need per-command approval, even in a trusted project: those reach the command in
+plaintext, and output redaction can't catch every transformation of a value.
+
+**Strict vault: plaintext never reaches a command** (v0.2.0, [ADR 0036](docs/adr/0036-strict-vault.md)). A secret without
+custody (database password, SSH key, PEM file) is refused in every command, approved or not:
+
+```text
+keygent: db/pass is plaintext (strict vault) — ask the user: keygent edit <h> --plaintext-runs allow
+```
+
+Use a route where keygent itself holds the value: custody for HTTP API keys, `keygent query` for Postgres and Redis, or
+`keygent reveal` when you need to see it yourself. If a tool really needs the raw value, opt that one secret in with
+`keygent edit <handle> --plaintext-runs allow` (passphrase, warning, audited). Commands using it then need your approval
+each time, and anything they print is redacted, but a command that holds a real value can always copy it somewhere keygent
+can't see. More protocols are getting fakes next (AWS signing, Postgres/Redis connections, an SSH agent, GCP, kubeconfig),
+so fewer secrets will need the opt-in.
+
+Every use is in the audit log (`keygent audit`, or **Activity** in the console): the grant and why it was allowed (`project`,
+`auto` or a human approval), when the run started and ended with its exit code, and every host the secret was sent to with a
+request count. Secrets added before v0.2.0 keep their mode: `keygent edit do/token --mode allow` makes one silent everywhere.
+
 ### 4. Capture a newly minted secret
 
 For commands that **produce** a credential:
@@ -446,24 +478,55 @@ keygent integrate lean-ctx --remove
 keygent always runs **innermost** (`lean-ctx -c "keygent run -- …"`). Output is redacted before lean-ctx compresses or caches
 it.
 
-### 8. Web console (coming soon)
+### 8. Web console
 
-A local dashboard for your vault, unlocked with a passkey (Touch ID, Windows Hello, iCloud Keychain, or a security key).
+A local dashboard for your vault, unlocked with a passkey (Touch ID, iCloud Keychain or a security key).
 
 ```sh
-keygent passkey add      # enroll a passkey (asks for your passphrase first)
-keygent ui               # opens http://localhost:<random-port> in your browser
+keygent unseal
+keygent passkey add      # once: asks for your passphrase, then opens the browser to create the passkey
+keygent ui               # opens http://localhost:<random-port>; sign in with Touch ID
+keygent ui --login       # or: type your passphrase here in the terminal, and the browser signs in
 ```
 
-- See every secret at a glance: handle, env var, description, policy, pinned programs, last use, and whether it was ever exposed.
-- Approve or deny pending agent requests with a tap of your passkey.
-- Edit policies and allow rules, trust or untrust project manifests, delete secrets, and seal the vault.
-- Browse the audit log.
+- **Overview:** vault status, requests waiting for you, exposed secrets, custody hosts and recent activity.
+- **Approvals:** approve or deny agent commands (Approve unlocks only after you've scrolled to the end of the command).
+  You also see requests to send a custody secret to a **new host**: allow it once and it's trusted from then on.
+- **Secrets:** a filterable table. Each secret has Overview, **Hosts** (add, edit, remove approved hosts), Policy, Usage
+  (copyable `{{keygent:…}}`) and Activity tabs. Add, view, rotate, rename and delete.
+- **Projects:** add a project (keygent shows its `.keygent.toml` before you trust it) or untrust one.
+- **Activity:** the audit log as a table with exact times, filterable by type. **Settings:** auto-lock and passkeys.
 
-Every change asks for your passkey again, so a stolen browser session can only look. Secret values never pass through
-the browser. Adding and revealing them stays in your terminal. The console is started by keygent's broker itself, and it only
-accepts that exact page, so another program can't impersonate it. It runs only on your machine. Nothing is hosted, and nothing
-leaves your computer.
+How it stays safe:
+
+- **Every change needs your approval again**, and that approval covers only that one change: Touch ID for a passkey
+  session, or your computer's own prompt for a passphrase session. A stolen browser session can only look.
+- **Values never enter the browser.** Viewing a value opens a native window that closes itself after 30 seconds. Adding
+  or rotating one opens a native window with a hidden field (macOS, or `pinentry` on Linux). Both show your **session
+  words**, the ones printed in your terminal at `unseal`. If they don't match, cancel. Browser extensions can't see any
+  of it.
+- **Your passphrase is never typed in the browser.** `keygent passkey add` and `keygent ui --login` ask for it in your
+  own terminal.
+- **Auto-lock:** the console locks when you leave the tab (immediately, after 30 s, 1 min, 5 min or 15 min; Settings).
+  Unlocking is a fresh Touch ID sign-in.
+- keygent's broker starts the console itself, on a random port that's reachable only from this computer, and accepts
+  passkeys only from that page. Nothing is hosted, and nothing leaves your computer.
+
+### 8b. Turn keygent off, or erase it in an emergency
+
+```sh
+keygent shutdown         # passphrase: seals the broker and removes keygent's Claude Code hooks; your vault stays
+keygent start            # puts the hooks back and unseals
+keygent safeguard        # EMERGENCY: erases the vault on this computer
+```
+
+- **`shutdown`** keeps your vault but takes keygent out of the way: nothing is wrapped or blocked until `start`. Your
+  other Claude Code hooks (lean-ctx, for example) stay as they were.
+- **`safeguard`** is for a suddenly compromised device. It asks for **Touch ID** (or your fingerprint), not your
+  passphrase, because a keylogger could capture a typed one. Then you type `ERASE MY VAULT`. It seals the broker,
+  destroys the device key (so no copy of the vault opens with your passphrase anywhere), erases the vault and its
+  previous copies, and removes the hooks. The audit log is kept for investigation (`--all` erases it too). If you made a
+  `keygent backup` and kept it offline, your **recovery key** restores it on a clean machine.
 
 ### 9. Audit and exposure
 
@@ -511,7 +574,8 @@ Every run that uses an exposed handle prints a one-line reminder to `keygent rot
 | Approvals | `pending` · `approve [--remember]`🔑 · `deny` |
 | Agent-safe | `ls` · `run -- <cmd>` · `capture <handle> -- <cmd>` · `check <cmd>` · `untrust` · `request <handle> [--for "<reason>"]` (asks you to add a missing secret; you answer with `keygent add`) · `query <handle> '<SELECT …>' | '<GET key>'` (read-only Postgres/Redis query made by keygent; needs `edit <handle> --db read`) |
 | Project | `manifest init` · `manifest add <handle> [--env NAME] [--file]` · `trust`🔑 |
-| Console | `ui` · `passkey add`🔑 · `passkey ls` · `passkey rm`🔑 |
+| Console | `ui [--login] [--no-open]` · `passkey add [--label NAME]`🔑 · `passkey rm <label>`🔑 (passkeys are listed in the console's Settings) |
+| Lifecycle | `shutdown`🔑 · `start [--ttl 8h]` · `safeguard [--all]` (Touch ID + typed phrase; erases the vault) |
 | Integration | `integrate claude [--project] [--remove]` · `integrate lean-ctx [--remove]` · `doctor` · `uninstall [--purge]` |
 | Audit | `audit [--since] [--verify]` · `exposed` |
 | Agents (MCP) | `mcp`: stdio MCP server for any agent: `list_handles`, `run`, `http_request`, `request_handle` (ADR 0028, 0029) · `mcp-wrap -- '<server>'`: run another MCP server with its secret, output redacted (ADR 0030) |

@@ -492,6 +492,10 @@ pub fn add(a: Args) -> Result<()> {
     let mut rec = index::new_handle(&h, &env, &desc, v.index.security.default_mode, now);
     // custody swaps a plain token in headers; a value with line breaks or control bytes (PEM, JSON key) uses approval
     rec.custody = !a.has("--no-custody") && !value.expose().iter().any(|&c| c < 0x20 || c == 0x7f);
+    // a custody token only ever reaches commands as a dummy, so it starts prompt-free; the mode is honored (v0.2.0)
+    if rec.custody && rec.mode == Mode::Approve {
+        rec.mode = Mode::Allow;
+    }
     v.index.handles.push(rec);
     v.put_entry(&h, 1, &value)?;
     drop(value);
@@ -662,7 +666,7 @@ pub fn edit(a: Args) -> Result<()> {
     if a.has("--settings") {
         return edit_settings(a);
     }
-    let usage = "keygent edit <handle> [--env N] [--description T] [--mode M] [--custody on|off] [--allow-host H] [--db read|off] …";
+    let usage = "keygent edit <handle> [--env N] [--description T] [--mode M] [--custody on|off] [--allow-host H] [--db read|off] [--plaintext-runs allow|off] …";
     let h = one_handle(&a, usage)?;
     let env = a.value("--env").map(str::to_owned);
     if let Some(e) = &env {
@@ -708,6 +712,14 @@ pub fn edit(a: Args) -> Result<()> {
             _ => Err(Error::Usage("--db read|off")),
         })
         .transpose()?;
+    let plaintext = a
+        .value("--plaintext-runs")
+        .map(|c| match c {
+            "allow" => Ok(true),
+            "off" => Ok(false),
+            _ => Err(Error::Usage("--plaintext-runs allow|off")),
+        })
+        .transpose()?;
     let allow_host = a.value("--allow-host").map(str::to_owned);
     let remove_host = a.value("--remove-host").map(str::to_owned);
     for h in allow_host.iter().chain(remove_host.iter()) {
@@ -724,6 +736,7 @@ pub fn edit(a: Args) -> Result<()> {
         && argv.is_none()
         && custody.is_none()
         && db.is_none()
+        && plaintext.is_none()
         && allow_host.is_none()
         && remove_host.is_none()
     {
@@ -777,9 +790,18 @@ pub fn edit(a: Args) -> Result<()> {
         ));
         if c {
             diff.push(
-                "  custody on: runs get a dummy and need no per-command approval (ADR 0022)".into(),
+                "  custody on: runs get a dummy; in mode allow or a trusted project they need no per-command approval"
+                    .into(),
             );
         }
+    }
+    // a plaintext value must not stay prompt-free just because it was a custody token before (v0.2.0)
+    let reset_mode = custody == Some(false) && mode.is_none() && rec.mode == Mode::Allow;
+    if reset_mode {
+        diff.push(
+            "  mode:        allow → approve  (without custody the command gets the real value)"
+                .into(),
+        );
     }
     if let Some(q) = db {
         let name = |on: bool| if on { "read" } else { "off" };
@@ -788,6 +810,21 @@ pub fn edit(a: Args) -> Result<()> {
             diff.push(
                 "  db read: agents may run read-only queries with this connection URL; results are redacted \
                  (ADR 0031). A read-only database role (Redis: +@read ACL user) is the strongest guarantee"
+                    .into(),
+            );
+        }
+    }
+    if let Some(p) = plaintext {
+        let name = |on: bool| if on { "allow" } else { "off" };
+        diff.push(format!(
+            "  plaintext runs: {} → {}",
+            name(rec.plaintext_runs),
+            name(p)
+        ));
+        if p {
+            diff.push(
+                "  ⚠ plaintext runs: approved commands get the REAL value; a command can print, slice or copy it where \
+                 keygent can't see (ADR 0036). Prefer custody or 'keygent query'"
                     .into(),
             );
         }
@@ -812,6 +849,7 @@ pub fn edit(a: Args) -> Result<()> {
         || argv.is_some()
         || custody.is_some()
         || db.is_some()
+        || plaintext.is_some()
         || allow_host.is_some()
         || remove_host.is_some();
     let rec = v
@@ -836,8 +874,14 @@ pub fn edit(a: Args) -> Result<()> {
     if let Some(c) = custody {
         rec.custody = c;
     }
+    if reset_mode {
+        rec.mode = Mode::Approve;
+    }
     if let Some(q) = db {
         rec.db = q;
+    }
+    if let Some(p) = plaintext {
+        rec.plaintext_runs = p;
     }
     if let Some(x) = allow_host
         && !rec.hosts.contains(&x)

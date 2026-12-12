@@ -127,7 +127,13 @@ fn handle(shared: &Arc<Shared>, mut s: UnixStream) {
     let Ok(nb) = crypto::random::<{ msg::NONCE_LEN }>() else {
         return;
     };
-    let proof = {
+    let proof = if hello.class == Class::Ui {
+        // the console child holds no vault key: the broker proves itself with the key it gave that child (ADR 0034)
+        let Some(p) = super::console::welcome_proof(shared, &hello.nonce, &nb) else {
+            return;
+        };
+        p
+    } else {
         let Some(g) = shared.lock_state() else { return };
         let Some(st) = g.as_ref() else { return };
         match st.vault.broker_proof(&hello.nonce, &nb) {
@@ -156,6 +162,11 @@ fn handle(shared: &Arc<Shared>, mut s: UnixStream) {
         bad_request(&mut s);
         return;
     }
+    // the console child may only relay console calls, and only it may send them (its MAC is checked too)
+    if (hello.class == Class::Ui) != (req.ty == ty::UI_CALL) {
+        bad_request(&mut s);
+        return;
+    }
     match req.ty {
         ty::GRANT_CREATE => grant_create(shared, &mut s, &req.payload),
         ty::AWAIT_GRANT => await_grant(shared, &mut s, &req.payload),
@@ -174,6 +185,10 @@ fn handle(shared: &Arc<Shared>, mut s: UnixStream) {
         ty::REDACT => redact(shared, &mut s, &req.payload, false),
         ty::REDACT_EXPOSE => redact(shared, &mut s, &req.payload, true),
         ty::MARK_EXPOSED => mark_exposed_req(shared, &mut s, &req.payload),
+        ty::UI_CALL => ui_call(shared, s, &req.payload, &nb, &hello.nonce),
+        ty::UI_LAUNCH if msg::expect_empty(&req.payload).is_ok() => ui_launch(shared, &mut s),
+        ty::PASSKEY_ENROLL => passkey_enroll(shared, &mut s, &req.payload, &nb, &hello.nonce),
+        ty::UI_LOGIN => ui_login(shared, &mut s, &req.payload, &nb, &hello.nonce),
         ty::SEAL if msg::expect_empty(&req.payload).is_ok() => {
             let _ = frame::write(&mut s, ty::OK, &[]);
             drop(s);
@@ -391,7 +406,9 @@ fn grant_create(shared: &Shared, s: &mut UnixStream, payload: &[u8]) {
         Err(e) => return send_error(s, &e),
     };
     let r = with_state(shared, |st| {
-        let decision = if g.state == GState::Approved {
+        let decision = if g.state == GState::Approved && g.project {
+            "project"
+        } else if g.state == GState::Approved {
             "auto"
         } else {
             "pending"
@@ -839,6 +856,10 @@ pub fn store_capture(shared: &Shared, h: &str, value: &crate::crypto::Secret) ->
                 vault::now(),
             );
             r.origin = index::Origin::Capture;
+            // like `add`: a custody token only ever reaches commands as a dummy, so it starts prompt-free (v0.2.0)
+            if r.custody && r.mode == Mode::Approve {
+                r.mode = Mode::Allow;
+            }
             v.index.handles.push(r);
             v.put_entry(h, 1, value)?;
             Ok(vault::Prev::Keep)
@@ -911,6 +932,17 @@ fn run_grant(shared: &Arc<Shared>, mut s: UnixStream, payload: &[u8], stdin: boo
         let mut file_secrets = Vec::new();
         let mut custody: Vec<super::proxy::Cred> = Vec::new();
         for b in &g.bindings {
+            // strict vault (ADR 0036): one choke point for every grant kind (approved, allow rule, project trust).
+            // The live flag decides, so turning plaintext runs off takes effect on already-approved grants too.
+            if !g.custody.contains(&b.handle)
+                && !st
+                    .vault
+                    .index
+                    .get(&b.handle)
+                    .is_some_and(|r| r.plaintext_runs)
+            {
+                return Err(Error::Policy(PolicyMsg::Plaintext(b.handle.clone())));
+            }
             let v = st
                 .vault
                 .read_entry(&b.handle)
@@ -1022,5 +1054,95 @@ fn run_grant(shared: &Arc<Shared>, mut s: UnixStream, payload: &[u8], stdin: boo
         }
         Some(Err(e)) => send_error(&mut s, &e),
         None => {}
+    }
+}
+
+// ── web console (ADR 0034) ─────────────────────────────────────────────────
+
+/// `UiCall` from the broker's own `keygent __ui` child: the console module checks the channel MAC and decides.
+fn ui_call(shared: &Arc<Shared>, mut s: UnixStream, payload: &[u8], nb: &[u8], nc: &[u8]) {
+    let r = super::console::call(shared, payload, nb, nc);
+    if let Ok(p) = msg::encode_ui_reply(r.status, r.body.as_bytes()) {
+        let _ = frame::write(&mut s, ty::UI_REPLY, &p);
+    }
+    drop(s);
+    if r.seal {
+        shared.seal("seal_requested");
+    }
+}
+
+/// `keygent ui`: start (or find) the console. Agent-safe: anyone who runs it only gets the real, passkey-gated console.
+fn ui_launch(shared: &Arc<Shared>, s: &mut UnixStream) {
+    match super::console::launch(shared) {
+        Ok(port) => match msg::encode_launched(u32::from(port), None) {
+            Ok(p) => {
+                let _ = frame::write(s, ty::OK, &p);
+            }
+            Err(_) => bad_request(s),
+        },
+        Err(e) => send_error(s, &e),
+    }
+}
+
+/// `keygent passkey add`: a passphrase proof over the label, then a one-time enrollment ticket (an agent can't enroll
+/// its own authenticator without the passphrase, T2).
+fn passkey_enroll(shared: &Arc<Shared>, s: &mut UnixStream, payload: &[u8], nb: &[u8], nc: &[u8]) {
+    let Some(label) = label_with_proof(shared, s, payload, nb, nc) else {
+        return;
+    };
+    reply_ticket(s, super::console::enroll_ticket(shared, &label));
+}
+
+/// `keygent ui --login`: a passphrase proof in the terminal, then a one-time sign-in link for the console.
+fn ui_login(shared: &Arc<Shared>, s: &mut UnixStream, payload: &[u8], nb: &[u8], nc: &[u8]) {
+    match label_with_proof(shared, s, payload, nb, nc) {
+        Some(l) if l == "console-login" => reply_ticket(s, super::console::login_ticket(shared)),
+        Some(_) => bad_request(s),
+        None => {}
+    }
+}
+
+/// Decode `{UI_LABEL, PROOF}` and check the passphrase proof over the label (replies itself on failure).
+fn label_with_proof(
+    shared: &Shared,
+    s: &mut UnixStream,
+    payload: &[u8],
+    nb: &[u8],
+    nc: &[u8],
+) -> Option<String> {
+    let Ok((label, Some(proof))) = msg::decode_enroll(payload) else {
+        bad_request(s);
+        return None;
+    };
+    let Ok(req) = msg::encode_enroll(&label, None) else {
+        bad_request(s);
+        return None;
+    };
+    let expected = with_state(shared, |st| st.vault.auth_proof(nb, nc, &req))?;
+    if !expected.is_ok_and(|e| crypto::verify_proof(&e, &proof)) {
+        shared.log.event(Level::Warn, "auth_failed", None);
+        let _ = with_state(shared, |st| {
+            st.audit(&shared.dirs, &crate::vault::audit::Record::new("auth_fail"))
+        });
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        send_err(
+            s,
+            code::NEEDS_AUTH,
+            "keygent: this needs your passphrase — run it in your own terminal",
+        );
+        return None;
+    }
+    Some(label)
+}
+
+fn reply_ticket(s: &mut UnixStream, r: Result<(u16, [u8; 16]), Error>) {
+    match r {
+        Ok((port, ticket)) => match msg::encode_launched(u32::from(port), Some(&ticket)) {
+            Ok(p) => {
+                let _ = frame::write(s, ty::OK, &p);
+            }
+            Err(_) => bad_request(s),
+        },
+        Err(e) => send_error(s, &e),
     }
 }

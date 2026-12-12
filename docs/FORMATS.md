@@ -55,7 +55,7 @@ Entry AAD and index AAD use the length-prefixed encoding below: `enc(uuid) ‖ e
 | `passkeys[]` | `{ credential_id, cose_pubkey (ES256), sign_count, label, created_at }` | |
 | `shell_paths` | `{ posix?, git_bash?, pwsh? }` absolute paths | set with auth |
 | `ui_binary_sha256` | 32 B | pinned at `integrate`/install with auth (ADR 0005) |
-| `security_settings` | `{ ttl_max, idle, run_max_minutes, remember_enabled, default_mode }` | auth to change |
+| `security_settings` | `{ ttl_max, idle, run_max_minutes, remember_enabled, default_mode, console_lock? }` (`console_lock` tag `0x0806`, seconds: 0, 30, 60, 300 or 900; omitted when 60, ADR 0034) | auth to change |
 | `audit_anchor` | `{ seq, mac }` | |
 | `tripwire_id` | 16 B | keystore item name |
 
@@ -65,6 +65,8 @@ allow_rules[], hosts[], created_at, rotated_at, version, previous_version_until?
 approved for a custody handle. `ls` entries carry `custody` as tag `0x1027`.
 `db` (tag `0x0212`, bool, after `custody`) is optional and written only when on: read-only `db_query` with this handle's
 URL (ADR 0031). `ls` entries carry it as tag `0x1029`, present only when on.
+`plaintext_runs` (tag `0x0213`, bool, after `db`) is optional and written only when on: a non-custody value may reach an
+approved command (ADR 0036). Absent means off (strict vault).
 
 Tag numbers: `src/proto/tags.rs` (handles `0x02xx`, allow rules `0x03xx`, …). `previous_value` (tag `0x0210`, bytes) holds the value
 replaced by the last `rotate` and is present **iff** `previous_version_until` is (ADR 0011 #3). The recovery slot uses `kdf_id 0` with
@@ -111,7 +113,8 @@ Security settings never live here (SPEC §5.12). Unknown keys → warning.
 ```
 
 `event` values: `unseal`, `seal`, `run`, `capture`, `grant`, `approve`, `deny`, `add`, `rotate`, `rm`, `rename`, `edit`, `trust`,
-`untrust`, `reveal`, `passkey_add`, `passkey_rm`, `auth_fail`, `exposed`, `migrate`. `cmd` is the rendered template with placeholders,
+`untrust`, `reveal`, `passkey_add`, `passkey_rm`, `passkey_counter`, `console_login`, `console_login_passphrase`, `console_auth_fail`, `auth_fail`, `exposed`, `migrate`
+(console actions are audited with `"channel":"console"`, ADR 0034). `cmd` is the rendered template with placeholders,
 always passed through the redactor. **MAC input** = `enc(prev_mac) ‖ enc(L)`, where `L` is the exact UTF-8 bytes of the line **as written**,
 with the trailing `,"mac":"…"` member removed (the writer always emits `mac` last, with no whitespace). Verifiers strip that same suffix
 byte-for-byte; they never re-serialize. An `epoch` record links chains across `rekey`:
