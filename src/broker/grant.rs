@@ -30,6 +30,8 @@ pub struct HandlePolicy {
     pub rules: Vec<AllowRule>,
     /// Env-bound handle with credential custody on (ADR 0022): the child only ever gets a dummy.
     pub custody: bool,
+    /// Non-custody value allowed to reach commands (ADR 0036, human opt-in). Off = strict vault.
+    pub plaintext: bool,
 }
 
 pub fn policy_snapshot(index: &Index) -> Vec<HandlePolicy> {
@@ -44,6 +46,7 @@ pub fn policy_snapshot(index: &Index) -> Vec<HandlePolicy> {
             file: r.binding == IxBinding::File,
             rules: r.allow_rules.clone(),
             custody: r.custody && r.binding == IxBinding::Env,
+            plaintext: r.plaintext_runs,
         })
         .collect()
 }
@@ -548,6 +551,7 @@ pub fn build(
             b.handle.clone(),
         )));
     }
+    strict_vault(&bindings, snap)?;
     // custody handles reach the child only as dummies (ADR 0022). The mode is honored (owner decision, v0.2.0): only
     // custody handles in `allow` mode run without a per-command approval; `approve`/`confirm` prompt like any secret.
     // A capture always needs approval: it writes a new secret into the vault (ADR 0015 §5, review fix)
@@ -668,6 +672,20 @@ fn prints_or_transforms(p: &crate::policy::resolve::Program) -> bool {
         Program::File { path, .. } => path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
     };
     TOOLS.contains(&name)
+}
+
+/// Strict vault (ADR 0036): code the agent can run never holds a real value. Custody handles get dummies; any other
+/// binding is refused unless the human turned plaintext runs on for that handle. The broker checks again at run start.
+fn strict_vault(bindings: &[Binding], snap: &[HandlePolicy]) -> Result<()> {
+    match bindings
+        .iter()
+        .find(|b| lookup(snap, &b.handle).is_none_or(|x| !x.custody && !x.plaintext))
+    {
+        Some(b) => Err(Error::Policy(crate::error::PolicyMsg::Plaintext(
+            b.handle.clone(),
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Handles listed in the project manifest above `cwd`, if the human trusted exactly its current content.
@@ -844,6 +862,7 @@ fn allow_grant(
         notes.push("home: scratch (empty temp HOME and XDG dirs)".into());
     }
     notes.extend(capture_note(req.capture));
+    strict_vault(&bindings, snap)?;
     let env: Vec<(String, String)> = bindings
         .iter()
         .map(|b| (b.handle.clone(), b.var.clone()))
@@ -1009,9 +1028,10 @@ mod tests {
         ));
         i.handles
             .push(new_handle("deny/me", "D", "", Mode::Deny, 0));
-        // these tests cover the approval flow; custody (no prompt) has its own test
+        // these tests cover the approval flow of plaintext runs (opted in); custody and strict vault have their own
         for h in &mut i.handles {
             h.custody = false;
+            h.plaintext_runs = true;
         }
         i
     }
@@ -1056,6 +1076,7 @@ mod tests {
                 home: Home::Inherit,
             }],
             custody: false,
+            plaintext: true,
         }];
         (snap, exe)
     }
@@ -1298,6 +1319,46 @@ mod tests {
             )
             .is_err()
         );
+        std::fs::remove_dir_all(p).unwrap();
+    }
+
+    /// ADR 0036 strict vault: a non-custody value never reaches a command unless the human opted in for that handle.
+    #[test]
+    fn strict_vault_refuses_plaintext_values() {
+        let p = tmp_project();
+        let mut ix = index();
+        ix.handles
+            .push(new_handle("db/pass", "DB_PASS", "", Mode::Allow, 0));
+        let r = ix.handles.last_mut().unwrap();
+        r.custody = false; // plaintext_runs stays off: the default
+        let snap = policy_snapshot(&ix);
+        for cmd in [
+            "P={{keygent:db/pass}} psql",
+            "P=$(cat {{keygent-file:db/pass}}) true",
+            "T={{keygent:stripe/live}} P={{keygent:db/pass}} true",
+        ] {
+            let r = build(
+                &req(cmd, p.to_str().unwrap()),
+                &snap,
+                &[],
+                "/usr/bin:/bin",
+                None,
+            );
+            assert!(
+                matches!(r, Err(Error::Policy(crate::error::PolicyMsg::Plaintext(ref h))) if h == "db/pass"),
+                "{cmd}"
+            );
+        }
+        // opted in: back to the approval flow
+        let r = build(
+            &req("P={{keygent:stripe/live}} true", p.to_str().unwrap()),
+            &snap,
+            &[],
+            "/usr/bin:/bin",
+            None,
+        )
+        .unwrap();
+        assert_eq!(r.state, State::Pending);
         std::fs::remove_dir_all(p).unwrap();
     }
 

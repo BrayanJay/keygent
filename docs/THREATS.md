@@ -121,7 +121,7 @@ All items below are tagged **`known-gap`** in the leak suite: the test asserts t
      side-effect function (`pg_terminate_backend`, advisory locks, `dblink` if installed). For Redis the 77-command allowlist is keygent's
      only control and plain `redis://` sends `AUTH` in the clear. A role with read-only grants (Redis: ACL user with `+@read`) is the strong
      guarantee ([ADR 0031](adr/0031-broker-side-db-queries.md)).
-1. **(T2, was misfiled as T3 before v6) A child's env is readable by same-user processes while it runs:** `/proc/<pid>/environ`, `KERN_PROCARGS2`, PEB via
+1. **(T2, was misfiled as T3 before v6; since v0.2.0 only for handles opted in to plaintext runs, ADR 0036) A child's env is readable by same-user processes while it runs:** `/proc/<pid>/environ`, `KERN_PROCARGS2`, PEB via
    `ReadProcessMemory`. Fix: Phase 6 egress proxy. Observed 2026-11-16 ([spike 04](spikes/04-platform-unix.md) §2): readable on Linux and macOS for third-party binaries.
    macOS 26 strips the env of Apple platform binaries (`/usr/bin/curl`) from `KERN_PROCARGS2`. That is undocumented and version-dependent,
    so it's **not** claimed as a control.
@@ -137,5 +137,5 @@ All items below are tagged **`known-gap`** in the leak suite: the test asserts t
    `O_EXLOCK` / immutable-flag check. Windows: same pattern, revisit with the Windows platform layer.
 6. **Swap exposure** of non-secret-arena broker heap on macOS and Windows (encrypted swap recommended).
 7. **macOS containment** is best effort. The env-tag sweep alone misses Apple-binary survivors on macOS 26; session-id sweep proposed in [ADR 0009](adr/0009-macos-session-sweep.md).
-8. **Approved commands** can leak through transformations or exit codes (T2, by design the human's call). The approval prompt shows the exact command, with a warning when it pipes a secret through a print/transform tool. Since v0.2.0, slices of 8+ bytes and reversals are redacted, also split across stdout and stderr (leak suite: `reversed`, `split across stdout and stderr` now enforced). Shorter slices, encodings of a slice and arithmetic remain possible.
+8. **Approved commands** can leak through transformations or exit codes (T2, by design the human's call). **Strict vault (v0.2.0, ADR 0036):** this applies only to handles the human opted in with `--plaintext-runs allow`. Every other non-custody value is refused before it reaches a command. The approval prompt shows the exact command, with a warning when it pipes a secret through a print/transform tool. Since v0.2.0, slices of 8+ bytes and reversals are redacted, also split across stdout and stderr (leak suite: `reversed`, `split across stdout and stderr` now enforced). Shorter slices, encodings of a slice and arithmetic remain possible.
    The leak suite asserts two forms: the value reversed, and halves written to stdout and stderr (`tests/leak.rs`, `known-gap`).

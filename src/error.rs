@@ -35,6 +35,8 @@ pub enum PolicyMsg {
     CustodyMultiline(String),
     /// `{{keygent-file:<h>}}` on a custody handle: the real value would land in a file the command can read (ADR 0022).
     CustodyFile(String),
+    /// Strict vault (ADR 0036): a non-custody value would reach a command the agent controls.
+    Plaintext(String),
     /// `db_query` on a handle the human hasn't enabled for queries (K3, ADR 0031).
     DbOff(String),
     /// A run asked for from inside an agent's OS sandbox that no human approved yet (ADR 0032).
@@ -204,6 +206,7 @@ impl fmt::Display for Error {
                 PolicyMsg::NotTrusted => f.write_str("keygent: .keygent.toml changed — ask the user to run 'keygent trust'"),
                 PolicyMsg::CustodyMultiline(h) => write!(f, "keygent: {} has control bytes — ask the user to set '--custody off'", short(h)),
                 PolicyMsg::CustodyFile(h) => write!(f, "keygent: {} is custody — use {{{{keygent:…}}}} + $KEYGENT_PROXY_URL/<host>/, not a file", short_n(h, 24)),
+                PolicyMsg::Plaintext(h) => write!(f, "keygent: {} is plaintext (strict vault) — ask the user: keygent edit <h> --plaintext-runs allow", short_n(h, 20)),
                 PolicyMsg::SandboxApproval => f.write_str("keygent: a sandboxed command needs approval — ask the user to run 'keygent approve'"),
                 PolicyMsg::DbOff(h) => write!(f, "keygent: queries on {} are off — ask the user: keygent edit {} --db read", short_n(h, 24), short_n(h, 24)),
             },
@@ -331,6 +334,7 @@ mod tests {
             Error::Policy(PolicyMsg::NotTrusted),
             Error::Policy(PolicyMsg::CustodyMultiline(long.clone())),
             Error::Policy(PolicyMsg::CustodyFile(long.clone())),
+            Error::Policy(PolicyMsg::Plaintext(long.clone())),
             Error::Policy(PolicyMsg::DbOff(long.clone())),
             Error::Policy(PolicyMsg::SandboxApproval),
             Error::SandboxBlocked,

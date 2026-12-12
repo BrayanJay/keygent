@@ -289,6 +289,20 @@ secrets its manifest lists. If the agent edits the manifest, the trust stops mat
 trust it again. Non-custody values always need per-command approval, even in a trusted project: those reach the command in
 plaintext, and output redaction can't catch every transformation of a value.
 
+**Strict vault: plaintext never reaches a command** (v0.2.0, [ADR 0036](docs/adr/0036-strict-vault.md)). A secret without
+custody (database password, SSH key, PEM file) is refused in every command, approved or not:
+
+```text
+keygent: db/pass is plaintext (strict vault) — ask the user: keygent edit <h> --plaintext-runs allow
+```
+
+Use a route where keygent itself holds the value: custody for HTTP API keys, `keygent query` for Postgres and Redis, or
+`keygent reveal` when you need to see it yourself. If a tool really needs the raw value, opt that one secret in with
+`keygent edit <handle> --plaintext-runs allow` (passphrase, warning, audited). Commands using it then need your approval
+each time, and anything they print is redacted, but a command that holds a real value can always copy it somewhere keygent
+can't see. More protocols are getting fakes next (AWS signing, Postgres/Redis connections, an SSH agent, GCP, kubeconfig),
+so fewer secrets will need the opt-in.
+
 Every use is in the audit log (`keygent audit`, or **Activity** in the console): the grant and why it was allowed (`project`,
 `auto` or a human approval), when the run started and ended with its exit code, and every host the secret was sent to with a
 request count. Secrets added before v0.2.0 keep their mode: `keygent edit do/token --mode allow` makes one silent everywhere.

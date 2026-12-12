@@ -336,6 +336,7 @@ fn adversarial_commands_never_show_the_value() {
     lines.push(".");
     let (code, _, err) = run(&root, &["add", "svc/pem", "--multiline"], &lines);
     assert_eq!(code, 0, "{err}");
+    plaintext_runs(&root, "svc/pem");
 
     // control: the child really holds the value (an empty $X would make every case pass trivially)
     let (code, out) = approved_run(

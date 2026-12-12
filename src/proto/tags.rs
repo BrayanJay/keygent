@@ -37,6 +37,9 @@ pub mod handle {
     pub const CUSTODY: u16 = 0x0211;
     /// bool, optional, written only when on: read-only broker-side queries (K3, ADR 0031). Absent means off.
     pub const DB: u16 = 0x0212;
+    /// bool, optional, written only when on: plaintext runs allowed for a non-custody handle (ADR 0036). Absent means
+    /// off (strict vault: the value never reaches a command).
+    pub const PLAINTEXT_RUNS: u16 = 0x0213;
 }
 
 pub mod allow_rule {

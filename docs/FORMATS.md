@@ -65,6 +65,8 @@ allow_rules[], hosts[], created_at, rotated_at, version, previous_version_until?
 approved for a custody handle. `ls` entries carry `custody` as tag `0x1027`.
 `db` (tag `0x0212`, bool, after `custody`) is optional and written only when on: read-only `db_query` with this handle's
 URL (ADR 0031). `ls` entries carry it as tag `0x1029`, present only when on.
+`plaintext_runs` (tag `0x0213`, bool, after `db`) is optional and written only when on: a non-custody value may reach an
+approved command (ADR 0036). Absent means off (strict vault).
 
 Tag numbers: `src/proto/tags.rs` (handles `0x02xx`, allow rules `0x03xx`, …). `previous_value` (tag `0x0210`, bytes) holds the value
 replaced by the last `rotate` and is present **iff** `previous_version_until` is (ADR 0011 #3). The recovery slot uses `kdf_id 0` with

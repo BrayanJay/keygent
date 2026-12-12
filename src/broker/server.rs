@@ -932,6 +932,17 @@ fn run_grant(shared: &Arc<Shared>, mut s: UnixStream, payload: &[u8], stdin: boo
         let mut file_secrets = Vec::new();
         let mut custody: Vec<super::proxy::Cred> = Vec::new();
         for b in &g.bindings {
+            // strict vault (ADR 0036): one choke point for every grant kind (approved, allow rule, project trust).
+            // The live flag decides, so turning plaintext runs off takes effect on already-approved grants too.
+            if !g.custody.contains(&b.handle)
+                && !st
+                    .vault
+                    .index
+                    .get(&b.handle)
+                    .is_some_and(|r| r.plaintext_runs)
+            {
+                return Err(Error::Policy(PolicyMsg::Plaintext(b.handle.clone())));
+            }
             let v = st
                 .vault
                 .read_entry(&b.handle)

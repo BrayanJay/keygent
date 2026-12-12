@@ -127,6 +127,8 @@ pub struct HandleRec {
     pub custody: bool,
     /// Read-only broker-side queries with this handle's connection URL (K3, ADR 0031). Off unless the human enables it.
     pub db: bool,
+    /// Strict vault (ADR 0036): a non-custody value reaches a command only when the human turned this on.
+    pub plaintext_runs: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -357,6 +359,9 @@ fn enc_handle(e: &mut Encoder, h: &HandleRec) -> std::result::Result<(), TlvErro
     if h.db {
         e.bool(th::DB, true)?;
     }
+    if h.plaintext_runs {
+        e.bool(th::PLAINTEXT_RUNS, true)?;
+    }
     Ok(())
 }
 
@@ -488,6 +493,10 @@ fn decode_handle(d: &mut Decoder<'_>) -> std::result::Result<HandleRec, TlvError
         Some(v) => d.as_bool(th::DB, v)?,
         None => false,
     };
+    let plaintext_runs = match d.opt(th::PLAINTEXT_RUNS)? {
+        Some(v) => d.as_bool(th::PLAINTEXT_RUNS, v)?,
+        None => false,
+    };
     if previous_value.is_some() != previous_version_until.is_some() {
         return Err(TlvError::Shape(th::PREVIOUS_VALUE));
     }
@@ -510,6 +519,7 @@ fn decode_handle(d: &mut Decoder<'_>) -> std::result::Result<HandleRec, TlvError
         previous_value,
         custody,
         db,
+        plaintext_runs,
     })
 }
 
@@ -672,6 +682,7 @@ pub fn new_handle(
         previous_value: None,
         custody: true,
         db: false,
+        plaintext_runs: false,
     }
 }
 

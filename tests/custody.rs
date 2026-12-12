@@ -219,6 +219,7 @@ fn mixed_commands_need_approval_and_keep_dummies() {
         &[PASS, &c_plain],
     );
     assert_eq!(code, 0, "{err}");
+    plaintext_runs(&root, "db/pass");
     // a value with a carriage return defaults to no custody; forcing custody on is refused at run time
     let f = root.0.join("cr.txt");
     std::fs::write(&f, format!("{}\rX-Injected: 1", canary())).unwrap();

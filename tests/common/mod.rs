@@ -286,10 +286,22 @@ pub fn run_setup() -> (Root, String, PathBuf) {
     // the classic flow: the approved child gets the real value (custody has its own tests)
     let (code, _, err) = run(&root, &["add", "svc/key", "--no-custody"], &[PASS, &c]);
     assert_eq!(code, 0, "{err}");
+    // strict vault (ADR 0036): these tests cover the opted-in plaintext path
+    plaintext_runs(&root, "svc/key");
     assert_eq!(unseal(&root, &[]).0, 0);
     let proj = root.0.join("proj");
     std::fs::create_dir_all(proj.join(".git")).unwrap();
     (root, c, proj)
+}
+
+/// Opt a handle in to plaintext runs (ADR 0036; strict vault refuses them by default).
+pub fn plaintext_runs(root: &Root, handle: &str) {
+    let (code, _, err) = run(
+        root,
+        &["edit", handle, "--plaintext-runs", "allow"],
+        &[PASS, "y"],
+    );
+    assert_eq!(code, 0, "{err}");
 }
 
 pub fn run_in(root: &Root, proj: &Path, args: &[&str]) -> Session {

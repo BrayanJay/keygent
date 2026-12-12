@@ -666,7 +666,7 @@ pub fn edit(a: Args) -> Result<()> {
     if a.has("--settings") {
         return edit_settings(a);
     }
-    let usage = "keygent edit <handle> [--env N] [--description T] [--mode M] [--custody on|off] [--allow-host H] [--db read|off] …";
+    let usage = "keygent edit <handle> [--env N] [--description T] [--mode M] [--custody on|off] [--allow-host H] [--db read|off] [--plaintext-runs allow|off] …";
     let h = one_handle(&a, usage)?;
     let env = a.value("--env").map(str::to_owned);
     if let Some(e) = &env {
@@ -712,6 +712,14 @@ pub fn edit(a: Args) -> Result<()> {
             _ => Err(Error::Usage("--db read|off")),
         })
         .transpose()?;
+    let plaintext = a
+        .value("--plaintext-runs")
+        .map(|c| match c {
+            "allow" => Ok(true),
+            "off" => Ok(false),
+            _ => Err(Error::Usage("--plaintext-runs allow|off")),
+        })
+        .transpose()?;
     let allow_host = a.value("--allow-host").map(str::to_owned);
     let remove_host = a.value("--remove-host").map(str::to_owned);
     for h in allow_host.iter().chain(remove_host.iter()) {
@@ -728,6 +736,7 @@ pub fn edit(a: Args) -> Result<()> {
         && argv.is_none()
         && custody.is_none()
         && db.is_none()
+        && plaintext.is_none()
         && allow_host.is_none()
         && remove_host.is_none()
     {
@@ -805,6 +814,21 @@ pub fn edit(a: Args) -> Result<()> {
             );
         }
     }
+    if let Some(p) = plaintext {
+        let name = |on: bool| if on { "allow" } else { "off" };
+        diff.push(format!(
+            "  plaintext runs: {} → {}",
+            name(rec.plaintext_runs),
+            name(p)
+        ));
+        if p {
+            diff.push(
+                "  ⚠ plaintext runs: approved commands get the REAL value; a command can print, slice or copy it where \
+                 keygent can't see (ADR 0036). Prefer custody or 'keygent query'"
+                    .into(),
+            );
+        }
+    }
     if let Some(x) = &allow_host {
         diff.push(format!(
             "  hosts:       + {x}  (the value may be sent to this host through the custody proxy)"
@@ -825,6 +849,7 @@ pub fn edit(a: Args) -> Result<()> {
         || argv.is_some()
         || custody.is_some()
         || db.is_some()
+        || plaintext.is_some()
         || allow_host.is_some()
         || remove_host.is_some();
     let rec = v
@@ -854,6 +879,9 @@ pub fn edit(a: Args) -> Result<()> {
     }
     if let Some(q) = db {
         rec.db = q;
+    }
+    if let Some(p) = plaintext {
+        rec.plaintext_runs = p;
     }
     if let Some(x) = allow_host
         && !rec.hosts.contains(&x)

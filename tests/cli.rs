@@ -1483,3 +1483,61 @@ fn agent_requests_a_missing_secret_and_the_human_answers_with_add() {
         "the reason is never audited"
     );
 }
+
+/// ADR 0036 strict vault: a plaintext (non-custody) value never reaches a command until the human opts that handle in;
+/// turning it off again stops it at run start. Custody handles are unaffected.
+#[test]
+fn strict_vault_refuses_plaintext_until_the_human_opts_in() {
+    let root = Root::new();
+    init(&root);
+    let c = canary();
+    let (code, _, err) = run(&root, &["add", "db/pass", "--no-custody"], &[PASS, &c]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(unseal(&root, &[]).0, 0);
+    let proj = root.0.join("proj");
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    let refused = "keygent: db/pass is plaintext (strict vault) — ask the user: keygent edit <h> --plaintext-runs allow\n";
+    for cmd in [
+        "P={{keygent:db/pass}} sh -c 'printf %s \"$P\"'",
+        "P=$(cat {{keygent-file:db/pass}}) true",
+    ] {
+        let (code, out, err) = run_in(&root, &proj, &["run", "--", cmd]).finish();
+        assert_eq!((code, err.as_str()), (77, refused), "{cmd}");
+        assert!(!out.contains(&c));
+    }
+    // the human opts in: warned, then the normal per-command approval
+    let (code, _, err) = run(
+        &root,
+        &["edit", "db/pass", "--plaintext-runs", "allow"],
+        &[PASS, "y"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        err.contains("plaintext runs: off → allow") && err.contains("⚠ plaintext runs"),
+        "{err}"
+    );
+    let mut s = run_in(
+        &root,
+        &proj,
+        &[
+            "run",
+            "--",
+            "P={{keygent:db/pass}} sh -c 'printf %s \"$P\"'",
+        ],
+    );
+    s.expect(WAITING);
+    approve(&root);
+    let (code, out, err) = s.finish();
+    assert_eq!((code, out.as_str()), (0, "‹keygent:db/pass›"), "{err}");
+    // and off again
+    let (code, _, err) = run(
+        &root,
+        &["edit", "db/pass", "--plaintext-runs", "off"],
+        &[PASS, "y"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) =
+        run_in(&root, &proj, &["run", "--", "P={{keygent:db/pass}} true"]).finish();
+    assert_eq!((code, err.as_str()), (77, refused));
+    assert_no_plaintext(&root, &c);
+}

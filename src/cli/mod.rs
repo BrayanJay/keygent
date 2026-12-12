@@ -374,6 +374,7 @@ fn run(argv: &[String]) -> Result<()> {
                 ("--argv", true),
                 ("--custody", true),
                 ("--db", true),
+                ("--plaintext-runs", true),
                 ("--allow-host", true),
                 ("--remove-host", true),
                 ("--settings", false),
