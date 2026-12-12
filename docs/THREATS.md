@@ -78,7 +78,7 @@
 | Agent floods bad auth proofs to stall the human | T2 | per-connection delay, correct proofs never delayed, reserved connections |
 | Agent floods grants to bury a malicious one among benign ones | T2 | 16 pending max, dedupe, id required with several pending, FIFO prompts |
 | Other hooks (e.g. lean-ctx observe) see raw prompts or outputs in parallel | T1/T2 | chain composer: keygent first, observers get blocked or redacted data |
-| Human pastes a secret: blocked prompt still stored in local transcript/history | T1 | **Partial by design (non-goal):** the prompt never reaches the model. Vault matches auto-mark exposed + "rotate it". `suppressOriginalPrompt` hides it from the block message only |
+| Human pastes a secret into a prompt | T1 | **Non-goal by owner decision (v0.1.2, ADR 0026 amendment):** the human's prompts are never blocked, so the value reaches the model, the transcript and chained prompt observers. Vault matches auto-mark the handle exposed, and the agent gets one line of context to use `{{keygent:…}}`, never the raw value |
 | PostToolUse replacement silently ignored (shape mismatch → original output sent) | T1/T2 | exact per-tool schemas + golden tests. Unknown tool → block + exposed. `doctor` self-test. Primary path (`run`) is redacted before Claude Code sees it |
 | Agent reads its own transcript/history to recover raw prompts or outputs | T1 (T2 with sandbox) | Read deny + `permissions.deny` for `~/.claude/projects/**` and `~/.claude/history.jsonl`; Bash bypass as above |
 | keygent prompt hook broken or timing out lets a pasted secret through | T1 | `onFailure: block` on UserPromptSubmit |

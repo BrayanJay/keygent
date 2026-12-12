@@ -61,8 +61,10 @@ fn scrub_keeps_the_shape_and_changes_only_matching_strings() {
     assert_eq!(scrub(&mut clean, &mut local()), 0);
 }
 
+/// Owner decision (v0.1.2): a prompt is never blocked. A secret-looking value adds one line of context for the agent,
+/// the chain still runs, and keygent's own output never repeats the value.
 #[test]
-fn a_prompt_with_a_secret_is_blocked_and_chained_hooks_never_see_it() {
+fn a_prompt_with_a_secret_goes_through_with_a_note() {
     let input = json::parse(
         format!(r#"{{"hook_event_name":"UserPromptSubmit","prompt":"use {KEY}"}}"#).as_bytes(),
     )
@@ -70,16 +72,17 @@ fn a_prompt_with_a_secret_is_blocked_and_chained_hooks_never_see_it() {
     let hits = local()
         .redact(input.get("prompt").unwrap().as_str().unwrap())
         .1;
+    assert!(hits > 0);
+    let mut ran_chain = false;
     let out = compose_prompt(&input, hits, &chained(None), &mut |_, _| {
-        panic!("observer must not run")
+        ran_chain = true;
+        None
     });
+    assert!(ran_chain, "chained hooks still run");
     let Out::Json(Some(v)) = out else { panic!() };
     let s = v.compact();
-    assert!(
-        s.starts_with(r#"{"decision":"block","reason":"keygent: "#)
-            && s.contains(r#""suppressOriginalPrompt":true"#),
-        "{s}"
-    );
+    assert!(!s.contains("\"decision\":\"block\""), "{s}");
+    assert!(s.contains("{{keygent:<handle>}}"), "{s}");
     assert!(!s.contains(KEY));
 }
 

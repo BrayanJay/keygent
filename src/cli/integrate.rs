@@ -116,7 +116,8 @@ const EVENTS: [Event; 4] = [
         name: "UserPromptSubmit",
         sub: "prompt",
         matcher: None,
-        on_failure: "block",
+        // prompts are never blocked (v0.1.2): not by a hit, and not by a broken keygent
+        on_failure: "continue",
         // UserPromptSubmit has no matcher: every group sees every prompt
         chains: |_| true,
     },
@@ -855,7 +856,7 @@ mod tests {
         assert!(s.starts_with(r#"{"model":"opus","hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"fmt"}]},"#), "{s}");
         assert!(
             s.contains(r#""command":"/usr/local/bin/keygent","args":["hook","pre"],"timeout":10,"onFailure":"continue""#)
-                && s.contains(r#""UserPromptSubmit":[{"hooks":[{"type":"command","command":"/usr/local/bin/keygent","args":["hook","prompt"],"timeout":10,"onFailure":"block"}]}]"#)
+                && s.contains(r#""UserPromptSubmit":[{"hooks":[{"type":"command","command":"/usr/local/bin/keygent","args":["hook","prompt"],"timeout":10,"onFailure":"continue"}]}]"#)
                 && s.contains(r#""PostToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"/usr/local/bin/keygent","args":["hook","post","--keep-empty"],"timeout":10,"onFailure":"continue"}]}]"#)
                 && !s.contains(r#""if":"#),
             "{s}"
@@ -964,7 +965,7 @@ mod tests {
         let s = prompt[0].compact();
         assert!(
             s.contains("seat-agent")
-                && s.contains(r#""onFailure":"block""#)
+                && s.contains(r#""onFailure":"continue""#)
                 && s.contains(r#""timeout":130"#),
             "{s}"
         );

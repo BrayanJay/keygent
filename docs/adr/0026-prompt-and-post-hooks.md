@@ -71,3 +71,22 @@ because Claude Code silently ignores a mismatched shape.
   - The generic detectors can block a harmless example key in a prompt, and `!!` overrides that.
   - The prompt hook fails closed, so a missing keygent binary blocks prompts until `keygent integrate claude --remove`
     (documented in the README).
+
+## Amendment: prompts are never blocked (v0.1.2, 2026-12-12)
+
+- **Owner decision.** keygent exists so the *agent* can use secrets without seeing them. The human's own prompts are theirs
+  to send, so blocking them is out of scope. Both blocking cases above are gone: a hit, and a broken keygent.
+- **Now:**
+  - `hook prompt` never returns `decision: block`.
+  - On a match it adds one line of `additionalContext` telling the agent to use `{{keygent:<handle>}}` and never to repeat
+    the value. The note never contains the value.
+  - The prompt is still checked with `RedactExpose`, so a vault value typed into a prompt still marks that handle
+    `exposed` (SPEC §6.4).
+  - Unreadable input passes through.
+  - `integrate` installs the prompt hook with `onFailure: continue`. Re-run `keygent integrate claude` to update an
+    existing install; until then a hook *failure* can still block, but a hit no longer does.
+  - Chained prompt observers (lean-ctx `observe`) now run on every prompt, including one with a secret in it.
+- **Tier:** T1 (only the human types prompts). The PostToolUse redaction of tool output, the read guards and the Bash
+  wrapping are unchanged: everything the agent runs or reads is still protected.
+- **Tests:** `prompt_hook_never_blocks_and_marks_vault_values_exposed` (tests/hook.rs) and
+  `a_prompt_with_a_secret_goes_through_with_a_note` (unit).
