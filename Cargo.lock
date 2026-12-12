@@ -218,6 +218,7 @@ dependencies = [
  "hmac",
  "libc",
  "pbkdf2",
+ "ring",
  "rustls",
  "sha2",
  "zeroize",

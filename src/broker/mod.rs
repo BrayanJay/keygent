@@ -22,6 +22,14 @@ pub mod proxy;
 mod redis;
 pub mod run;
 mod server;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "wired into console sessions in Phase 4 M2; remove this then"
+    )
+)]
+pub mod webauthn;
 
 use crate::crypto::{self, Dek};
 use crate::error::{Error, Result};
