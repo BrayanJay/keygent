@@ -453,7 +453,7 @@ fn version_and_status() {
     let root = Root::new();
     let (code, out, _) = run(&root, &["version"], &[]);
     assert_eq!(code, 0);
-    assert!(out.starts_with("keygent 0.0.0 ("));
+    assert!(out.starts_with(&format!("keygent {} (", env!("CARGO_PKG_VERSION"))));
     let (_, out, _) = run(&root, &["status"], &[]);
     assert_eq!(out.trim(), "keygent: no vault — run 'keygent init'");
 }
