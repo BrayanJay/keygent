@@ -1,0 +1,41 @@
+# Fuzz targets (ADR 0037). Its own workspace, so the release build, `cargo test` and `cargo deny` at the root never
+# see it. Run with nightly: `cargo +nightly fuzz run <target>` (targets: hook_json, proto, redactor).
+[package]
+name = "keygent-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.keygent]
+path = ".."
+features = ["fuzz"]
+
+[[bin]]
+name = "hook_json"
+path = "fuzz_targets/hook_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proto"
+path = "fuzz_targets/proto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "redactor"
+path = "fuzz_targets/redactor.rs"
+test = false
+doc = false
+bench = false

@@ -110,6 +110,21 @@ your branch.
 
 If you touched platform code, also run the tests on every OS you can reach and list them in the PR.
 
+### Fuzzing
+
+If you change a parser or the redactor, run its fuzz target too ([ADR 0037](docs/adr/0037-library-split-and-fuzzing.md)).
+Fuzzing needs nightly and [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz); normal builds stay on stable.
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install --locked cargo-fuzz
+cargo +nightly fuzz list                                    # hook_json, proto, redactor
+cargo +nightly fuzz run redactor -- -max_total_time=300     # 5 minutes
+```
+
+A crash lands in `fuzz/artifacts/<target>/`. Never commit a crash input that holds a real secret; the fuzzers only
+generate random bytes.
+
 ## Releases (maintainers)
 
 Releases use [GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`) through `.github/workflows/release.yml`, which only runs by hand

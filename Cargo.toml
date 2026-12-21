@@ -11,6 +11,8 @@ publish = false
 [features]
 # Test isolation only: lets KEYGENT_TEST_ROOT redirect every location. Never enabled in release builds.
 test-profile = []
+# Exposes `keygent::fuzz_api` (parser entry points) to the out-of-workspace `fuzz/` crate (ADR 0037). Never enabled in release builds.
+fuzz = []
 
 [dependencies]
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
