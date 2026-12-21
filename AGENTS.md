@@ -18,9 +18,10 @@ Start here: [`docs/diagrams/01-system-architecture.excalidraw`](docs/diagrams/) 
 
 ## Current status
 
-**Pre-alpha.** Phases 0–2 (design, vault core, broker + `run`) are merged into `main`. Phase 2's leak harness (M5) and the
-Windows platform layer are still open; no release has been cut yet.
-Progress is tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+**Pre-alpha, v0.2.0** (tagged releases since v0.1.0). On `main`: Phases 0–2 (design, vault core, broker + `run`, leak
+harness), most of Phase 3 (Claude Code hooks, `integrate claude`, `doctor`, MCP), the Phase 4 web console and the strict
+vault switch (ADR 0036). Still open: the Windows platform layer (ADR 0010), session encryption, fuzz targets, and the
+custody tracks S1–S7. Progress is tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Working rules
 

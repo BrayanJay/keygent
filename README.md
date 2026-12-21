@@ -668,8 +668,8 @@ without hooks can use the optional MCP mode.
 
 ## Contributing
 
-Issues and PRs are welcome once the first release is out. Never include real secrets in issues, tests or logs.
-Use generated canaries.
+Issues and PRs are welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first. Never include real secrets in issues, tests
+or logs. Use generated canaries.
 
 ## License
 

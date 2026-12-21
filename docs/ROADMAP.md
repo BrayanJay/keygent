@@ -33,7 +33,7 @@ Every phase ends with tests **on Linux, macOS and Windows**, the leak suite, and
 - [x] Secrets: `add [--multiline | --from-file]`, `ls`, `rm`, `rename`, `rotate [--undo]`, `edit`, `import [--delete] [--overwrite]`, `reveal` (clipboard) — `--copy` needs a manual check
 - [x] Module skeleton per SPEC §4.2 + preflight plaintext-boundary gate
 - [x] Strength estimator, grammars, collisions, limits; disk-full safety
-- [ ] Unit tests (SPEC §11) — 61 unit + 12 end-to-end pass on macOS and Linux; Windows pending; cargo-fuzz targets pending (tooling)
+- [ ] Unit tests (SPEC §11) — 207 unit + 75 end-to-end pass on macOS and Linux (v0.2.0); Windows pending; cargo-fuzz targets pending (tooling)
 
 ## Phase 2 — Broker + run
 
@@ -51,12 +51,12 @@ Every phase ends with tests **on Linux, macOS and Windows**, the leak suite, and
 
 - [ ] Hooks per ADR 0001 (capture real payloads for every *verify* item on 3 OSes); `onFailure` + `if` filter
 - [x] PostToolUse `hook post` + UserPromptSubmit `hook prompt`: shape-preserving redaction instead of per-tool golden schemas, generic detectors when sealed, fail-closed withholding, observers chained behind keygent; verified live on 2.1.332 ([ADR 0026](adr/0026-prompt-and-post-hooks.md))
-- [ ] `doctor` self-test of the installed hooks; mark a handle `exposed` when its value shows up in a prompt or output
+- [ ] `doctor` self-test of the installed hooks; mark a handle `exposed` when its value shows up in a prompt or output — *done: `doctor` v1 (ADR 0033) and exposure marking; open: hook self-test*
 - [ ] Read deny for Claude Code transcripts/history; prompt-paste → exposed flow
 - [ ] Chain composer (`--chain`, `integrate chain`), unchained-observer detection — Bash PreToolUse chain done (S2); prompt/post observers chained (ADR 0026); read hook + deny rules with lean-ctx `redirect` chained and MCP tools covered (ADR 0027); next: `integrate --sandbox` (verify `keygent run` inside the sandbox)
 - [ ] Native approval prompts — macOS helper + FIFO queue done (S3, ADR 0024); Windows only if the Phase 0 per-request-text spike passed; desktop notification and the "approve in terminal or console" notice open
 - [ ] Policy modes incl. permissive-mode handling, denylist
-- [ ] `integrate claude`, `uninstall`, skill, `permissions.deny`, `doctor` + `--report`, `version`
+- [ ] `integrate claude`, `uninstall`, skill, `permissions.deny`, `doctor` + `--report`, `version` — *done: `integrate claude [--remove]`, `permissions.deny` (ADR 0027), `doctor --report`, `version`; open: `uninstall`, skill*
 - [ ] Golden tests (hooks, ERRORS.md); full T1/T2 leak suite on all OSes
 - [ ] *(ADR 0016, proposed)* Prempti coexistence (parallel PreToolUse observer, `doctor` detection, false-positive canaries); Prempti sensitive-path union + canonical matching; `policy export --format json|falco` (Cedar skipped, ADR 0020); staged rules (`enforcement = audit`); `audit --export ocsf|coding-agent`
 
