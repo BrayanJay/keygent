@@ -26,7 +26,7 @@ These are hard rules. A pull request that breaks one isn't merged.
   - Only `crypto/`, `vault/`, `broker/` and `redact/` (and `cli/` during authentication) may use the secret types
     (`Secret`, `Dek`, `Kek`, `Subkey`).
   - `policy/`, `proto/`, `hook/`, `adapter/` and `ui/` must not.
-  - `scripts/preflight.sh` checks this, once the corresponding modules are on `main`.
+  - `scripts/preflight.sh` checks this.
 - **Secret types** implement neither `Debug` nor `Display`, and they zeroize on drop. Never log, format or `clone()`
   a value into ordinary memory.
 - **Never log values, commands or prompts.** The broker log takes fixed event names and numbers only. Audit records
@@ -104,9 +104,8 @@ It runs, in order:
 4. a release build and the 3 MB size check;
 5. `cargo deny`, if installed.
 
-As the broker lands on `main`, it also checks the plaintext boundary, where `unsafe` is used, runs the end-to-end tests
-(`--features test-profile`), and checks that no test hooks are left in the release binary. Always run the version on
-your branch.
+It also checks the plaintext boundary and where `unsafe` is used, runs the end-to-end tests (`--features test-profile`),
+and checks that no test hooks are left in the release binary. Always run the version on your branch.
 
 If you touched platform code, also run the tests on every OS you can reach and list them in the PR.
 
